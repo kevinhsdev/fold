@@ -1,6 +1,6 @@
 # Fold
 
-<img src="web/icons/Icon-192.png" width="96" alt="Ícone do Fold: uma carteira">
+<img src="web/icons/Icon-192.png" width="96" alt="Ícone do Fold">
 
 **👉 Abrir o app: https://kevinhsdev.github.io/fold/**
 (no celular, abra no navegador e use "Adicionar à tela inicial" para ele virar um ícone)
