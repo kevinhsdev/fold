@@ -23,6 +23,7 @@ const Map<String, IconData> iconesDasCategorias = {
   'Alimentação': Icons.restaurant_rounded, // garfo e faca
   'Transporte': Icons.directions_bus_rounded, // ônibus
   'Moradia': Icons.home_rounded, // casa
+  'Saúde': Icons.favorite_rounded, // coração
   'Lazer': Icons.sports_esports_rounded, // controle de videogame
   'Estudos': Icons.school_rounded, // chapéu de formatura
   'Salário': Icons.payments_rounded, // notas de dinheiro

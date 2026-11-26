@@ -11,6 +11,7 @@ const List<String> categorias = [
   'Alimentação', // comida, mercado, lanche
   'Transporte', // ônibus, gasolina, Uber
   'Moradia', // aluguel, luz, água, internet
+  'Saúde', // farmácia, consulta, academia
   'Lazer', // cinema, jogos, passeios
   'Estudos', // faculdade, livros, cursos
   'Salário', // dinheiro que entra do trabalho

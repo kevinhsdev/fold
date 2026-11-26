@@ -32,7 +32,9 @@ Isso é o que o professor costuma olhar, então vale a pena gastar uns minutos:
   - Aperta o ▶ (Present) pra testar. Na apresentação da pra mostrar clicando.
 - **Compartilhar:** botão Share > "Anyone with the link can view" e coloca o link aqui embaixo.
 
-🔗 Link do Figma: _(colar aqui)_
+🔗 Link do Figma: https://www.figma.com/design/bUJZ3tIaY6FgsHs8g1E7Zy/FOLD (visual) e https://www.figma.com/design/EhQrfjiWsrmO3fIvaymYHM/FOLD---Projeto (fluxo)
+
+▶ **Protótipo funcional (os dois Figmas juntos):** arquivo **FOLD**, página **Protótipo**, fluxo "Fold". Aperte ▶ (Present): toque em **Novo lançamento**, escolha Gasto ou Entrada, a categoria (a descrição se preenche sozinha) e digite o valor no teclado. Salvar com valor 0 mostra o erro; salvar com valor volta pra tela inicial com o saldo, os totais e a lista atualizados (até 4 lançamentos). Usa variáveis do Figma (coleção "Fold – estado do protótipo"), por isso precisa do plano Education.
 
 ## Cores
 
