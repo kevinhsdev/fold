@@ -3,6 +3,7 @@
 // a folha de lançamento e os avisos.
 // =====================================================================
 
+import 'dart:math';
 import 'dart:ui';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -111,11 +112,13 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
 
   SnackBar _aviso(String texto, String acao, VoidCallback aoTocar) {
     final cores = Cores.de(context);
+    final lado = max(16.0, (MediaQuery.sizeOf(context).width - 480) / 2);
     return SnackBar(
       behavior: SnackBarBehavior.floating,
       persist: false,
       duration: const Duration(seconds: 5),
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 96),
+      // No computador o aviso fica no centro, e não de ponta a ponta.
+      margin: EdgeInsets.fromLTRB(lado, 0, lado, 96),
       padding: const EdgeInsets.fromLTRB(20, 4, 8, 4),
       elevation: 0,
       backgroundColor: cores.tinta,
