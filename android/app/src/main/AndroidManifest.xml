@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Só para sincronizar a conta, que é opcional. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="Fold"
         android:name="${applicationName}"
@@ -25,6 +27,42 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- Lê o aviso de compra do banco. Só funciona se a pessoa der o acesso
+             nos ajustes do Android. -->
+        <service
+            android:name=".LeitorDeAvisos"
+            android:label="Fold: gastos do banco"
+            android:exported="false"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService"/>
+            </intent-filter>
+        </service>
+        <!-- O "livre hoje" na tela de fora do Z Flip, na de bloqueio e na inicial. -->
+        <receiver
+            android:name=".TelaDeFora"
+            android:exported="false"
+            android:label="Livre hoje">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/tela_de_fora"/>
+            <meta-data
+                android:name="com.samsung.android.appwidget.provider"
+                android:resource="@xml/tela_de_fora_samsung"/>
+        </receiver>
+        <!-- Empresta ao app da câmera o lugar onde a foto da etiqueta fica. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fotos"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/fotos"/>
+        </provider>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

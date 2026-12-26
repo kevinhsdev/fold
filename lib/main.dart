@@ -2,8 +2,10 @@
 // main.dart: PONTO DE PARTIDA. Abre o app e aplica o tema.
 // =====================================================================
 
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'casca.dart';
+import 'folha_importar.dart' show EscolherArquivo, escolherExtrato;
 import 'tema.dart';
 
 Future<void> main() async {
@@ -13,7 +15,18 @@ Future<void> main() async {
 }
 
 class MeuApp extends StatelessWidget {
-  const MeuApp({super.key});
+  // Endereço da API de Finanças, escolhido ao compilar:
+  // flutter run --dart-define=FOLD_API=http://localhost:8080
+  // Sem ele, o app nem mostra o botão de conta.
+  final String api;
+  final http.Client? cliente; // os testes trocam por um servidor de mentira
+  final EscolherArquivo escolherArquivo;
+  const MeuApp({
+    super.key,
+    this.api = const String.fromEnvironment('FOLD_API'),
+    this.cliente,
+    this.escolherArquivo = escolherExtrato,
+  });
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
@@ -24,7 +37,7 @@ class MeuApp extends StatelessWidget {
       theme: criarTema(Brightness.light),
       darkTheme: criarTema(Brightness.dark),
       themeMode: modo,
-      home: const Casca(),
+      home: Casca(api: api, cliente: cliente, escolherArquivo: escolherArquivo),
     ),
   );
 }

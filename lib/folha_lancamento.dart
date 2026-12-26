@@ -4,396 +4,624 @@
 // 1 5 0 0 vira 15,00 e o que se vê é sempre o que será salvo.
 // =====================================================================
 
-import 'dart:math';
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'carteira.dart';
 import 'componentes.dart';
+import 'descobertas.dart' show historicoDe, unidadeDe;
+import 'extrato.dart'
+    show Frase, adivinharCategoria, adivinharTrabalho, lerFrase, lerValor;
+import 'folha_categoria.dart';
+import 'folha_fixa.dart' show EscolhaDePagamento;
+import 'folha_trabalho.dart' show PilulaDoLado;
+import 'teclado.dart';
 import 'tema.dart';
 import 'transacao.dart';
+
+// Uma compra já decidida no simulador: falta só dizer o que é.
+typedef Compra = ({int centavos, int vezes, String? cartao});
 
 // O que a folha devolve ao fechar (nada, se a pessoa desistiu).
 sealed class ResultadoDaFolha {}
 
 class Guardar extends ResultadoDaFolha {
-  final Transacao transacao;
-  Guardar(this.transacao);
+  final List<Transacao> transacoes; // mais de uma quando é parcelado
+  Guardar(this.transacoes);
 }
 
 class Apagar extends ResultadoDaFolha {}
 
+// "Não fui eu": abre o passo a passo do golpe.
+class NaoReconhecer extends ResultadoDaFolha {}
+
+// O que aparece embaixo: o teclado, ou uma escolha no lugar dele.
+enum _Painel {
+  teclado,
+  calendario,
+  parcelas,
+  pagamento,
+  devedor,
+  consumo,
+  garantia,
+}
+
 class FolhaLancamento extends StatefulWidget {
+  final Carteira carteira;
   final Transacao? editar;
-  const FolhaLancamento({super.key, this.editar});
+  // `editar` é a vez deste mês de uma conta fixa, que ainda não foi lançada.
+  final bool previsto;
+  final Compra? compra;
+  const FolhaLancamento(
+    this.carteira, {
+    super.key,
+    this.editar,
+    this.previsto = false,
+    this.compra,
+  });
 
   @override
   State<FolhaLancamento> createState() => _FolhaLancamentoState();
 }
 
-class _FolhaLancamentoState extends State<FolhaLancamento> {
-  static const _maximo = 999999999; // R$ 9.999.999,99
-
-  late int _centavos = widget.editar?.centavos ?? 0;
+class _FolhaLancamentoState extends State<FolhaLancamento>
+    with DigitaValor, PedeNome {
   late bool _ehEntrada = widget.editar?.ehEntrada ?? false;
   late String _categoria = widget.editar?.categoria ?? categoriasDeGasto.first;
-  late DateTime _data = widget.editar?.data ?? DateTime.now();
-  late final _descricao = TextEditingController(text: widget.editar?.descricao);
-  final _focoDescricao = FocusNode();
-  final _chipMarcado = GlobalKey();
-  bool _calendario = false; // mostra o calendário no lugar do teclado
-  int _erros = 0; // cada tentativa de salvar sem valor sacode o número
+  late DateTime _data = widget.previsto
+      ? DateTime.now()
+      : widget.editar?.data ?? DateTime.now();
+  late String? _cartao = widget.editar?.cartao ?? widget.compra?.cartao;
+  late final _devedor = TextEditingController(text: widget.editar?.devedor);
+  final _focoDevedor = FocusNode();
+  bool _escolheuCategoria = false;
+  late bool _trabalho =
+      widget.editar?.trabalho ?? widget.carteira.lado == Lado.trabalho;
+  bool _escolheuLado = false;
+  late DateTime? _devolverAte = widget.editar?.detalhes?.devolverAte;
+  late DateTime? _garantiaAte = widget.editar?.detalhes?.garantiaAte;
+  late final _consumo = TextEditingController(
+    text: switch (widget.editar?.detalhes?.consumo) {
+      null => '',
+      final c => formatarMedida(c),
+    },
+  );
+  final _focoConsumo = FocusNode();
+  _Painel _painel = _Painel.teclado;
+  late int _vezes = widget.compra?.vezes ?? 1; // 1 é à vista
+
+  @override
+  bool get escrevendo =>
+      super.escrevendo || _focoDevedor.hasFocus || _focoConsumo.hasFocus;
 
   @override
   void initState() {
     super.initState();
-    _focoDescricao.addListener(() => setState(() {}));
-    // Ao editar, a categoria escolhida já aparece, mesmo se for a última.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final chip = _chipMarcado.currentContext;
-      if (chip == null) return;
-      Scrollable.of(
-        chip,
-      ).position.ensureVisible(chip.findRenderObject()!, alignment: 0.5);
-    });
+    centavos = widget.editar?.centavos ?? widget.compra?.centavos ?? 0;
+    nome
+      ..text = widget.editar?.descricao ?? ''
+      ..addListener(_leuDescricao);
+    _focoDevedor.addListener(() => setState(() {}));
+    _focoConsumo.addListener(() => setState(() {}));
   }
 
   @override
   void dispose() {
-    _descricao.dispose();
-    _focoDescricao.dispose();
+    _devedor.dispose();
+    _focoDevedor.dispose();
+    _consumo.dispose();
+    _focoConsumo.dispose();
     super.dispose();
   }
 
-  void _digitar(String tecla) {
-    final novo = int.parse('$_centavos$tecla');
-    if (novo > _maximo) return;
-    HapticFeedback.selectionClick();
-    setState(() {
-      _centavos = novo;
-      _erros = 0;
-    });
+  List<String> get _opcoes => widget.carteira.categorias(entrada: _ehEntrada);
+
+  // Pela descrição dá para adivinhar a categoria, até a pessoa escolher uma.
+  void _leuDescricao() => setState(() {
+    if (widget.editar != null) return;
+    if (!_escolheuLado) {
+      _trabalho =
+          adivinharTrabalho(
+            nome.text,
+            widget.carteira.todas,
+            ehEntrada: _ehEntrada,
+          ) ??
+          widget.carteira.lado == Lado.trabalho;
+    }
+    if (_escolheuCategoria) return;
+    final palpite = adivinharCategoria(
+      nome.text,
+      widget.carteira.todas,
+      ehEntrada: _ehEntrada,
+    );
+    _categoria = palpite == 'Outros' ? _opcoes.first : palpite;
+  });
+
+  // "mercado 32,50 ontem" já diz tudo: valor, data e nome.
+  Frase? get _frase => widget.editar != null || nome.text.length < 3
+      ? null
+      : lerFrase(nome.text, DateTime.now());
+
+  void _usarFrase(Frase f) {
+    _mudarTipo(f.ehEntrada);
+    centavos = f.centavos;
+    erros = 0;
+    _data = f.data;
+    _vezes = f.vezes;
+    nome.text = f.descricao;
+    focoDoNome.unfocus();
   }
 
-  void _voltar({bool tudo = false}) {
-    HapticFeedback.selectionClick();
-    setState(() => _centavos = tudo ? 0 : _centavos ~/ 10);
+  Future<void> _novaCategoria() async {
+    final nova = await subirPorCima<String>(
+      context,
+      FolhaCategoria(widget.carteira, ehEntrada: _ehEntrada),
+    );
+    if (nova == null || !mounted) return;
+    setState(() {
+      _categoria = nova;
+      _escolheuCategoria = true;
+    });
   }
 
   void _mudarTipo(bool entrada) {
     if (entrada == _ehEntrada) return;
     setState(() {
       _ehEntrada = entrada;
-      final opcoes = entrada ? categoriasDeEntrada : categoriasDeGasto;
-      if (!opcoes.contains(_categoria)) _categoria = opcoes.first;
+      _vezes = 1;
+      _painel = _Painel.teclado;
+      if (!_opcoes.contains(_categoria)) _categoria = _opcoes.first;
     });
   }
 
   void _salvar() {
-    if (_centavos == 0) {
-      HapticFeedback.heavyImpact();
-      setState(() => _erros++);
-      return;
-    }
-    final texto = _descricao.text.trim();
+    // Escreveu a frase e foi direto no salvar: ela vale.
+    if (_frase case final frase? when centavos == 0) _usarFrase(frase);
+    if (centavos < _vezes) return recusar(); // nem um centavo por parcela
+    final texto = nome.text.trim();
+    final devedor = _devedor.text.trim();
+    final lancamento = Transacao(
+      id: widget.editar?.id,
+      codigo: widget.editar?.codigo,
+      descricao: texto.isEmpty ? _categoria : texto,
+      centavos: centavos,
+      ehEntrada: _ehEntrada,
+      categoria: _categoria,
+      data: _data,
+      parcela: widget.editar?.parcela,
+      exemplo: widget.editar?.exemplo ?? false,
+      cartao: _cartao,
+      devedor: _ehEntrada || devedor.isEmpty ? null : devedor,
+      trabalho: _trabalho,
+      detalhes: _ehEntrada ? null : _detalhes,
+    );
     Navigator.pop(
       context,
-      Guardar(
-        Transacao(
-          id: widget.editar?.id,
-          descricao: texto.isEmpty ? _categoria : texto,
-          centavos: _centavos,
-          ehEntrada: _ehEntrada,
-          categoria: _categoria,
-          data: _data,
-          exemplo: widget.editar?.exemplo ?? false,
-        ),
-      ),
+      Guardar(_vezes == 1 ? [lancamento] : parcelar(lancamento, _vezes)),
     );
   }
 
-  // Teclado do computador. Com a descrição em foco, as teclas são do texto.
-  KeyEventResult _tecla(FocusNode _, KeyEvent evento) {
-    if (evento is KeyUpEvent || _focoDescricao.hasFocus) {
-      return KeyEventResult.ignored;
-    }
-    final letra = evento.character;
-    if (letra != null && RegExp(r'^\d$').hasMatch(letra)) {
-      _digitar(letra);
-    } else if (evento.logicalKey == LogicalKeyboardKey.backspace) {
-      _voltar();
-    } else {
-      return KeyEventResult.ignored;
-    }
-    return KeyEventResult.handled;
+  Detalhes? get _detalhes {
+    final d = Detalhes(
+      devolverAte: _devolverAte,
+      garantiaAte: _garantiaAte,
+      consumo: switch (lerValor(_consumo.text)) {
+        null || 0 => null,
+        final c => c,
+      },
+      golpe: widget.editar?.detalhes?.golpe ?? false,
+    );
+    return d.vazio ? null : d;
+  }
+
+  void _alternar(_Painel painel) {
+    focoDoNome.unfocus();
+    _focoDevedor.unfocus();
+    _focoConsumo.unfocus();
+    setState(() => _painel = _painel == painel ? _Painel.teclado : painel);
   }
 
   @override
   Widget build(BuildContext context) {
     final cores = Cores.de(context);
     final hoje = DateTime.now();
-    final opcoes = [...(_ehEntrada ? categoriasDeEntrada : categoriasDeGasto)];
+    final opcoes = _opcoes;
     // Lançamento antigo com categoria que não é deste tipo: não perde.
     if (!opcoes.contains(_categoria)) opcoes.insert(0, _categoria);
 
     return Focus(
       autofocus: true,
-      onKeyEvent: _tecla,
-      child: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: Material(
-          color: cores.superficie,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
-          clipBehavior: Clip.antiAlias,
-          child: SafeArea(
-            top: false,
-            minimum: const EdgeInsets.only(bottom: 16),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+      onKeyEvent: tecla,
+      child: Folha(
+        child: Column(
+          children: [
+            TopoDaFolha(
+              centro: SizedBox(
+                width: 208,
+                child: Alternador(
+                  opcoes: const ['Gasto', 'Entrada'],
+                  atual: _ehEntrada ? 1 : 0,
+                  aoMudar: (i) => _mudarTipo(i == 1),
+                ),
+              ),
+              acao: widget.editar == null
+                  ? null
+                  : BotaoRedondo(
+                      widget.previsto
+                          ? Icons.event_busy_rounded
+                          : Icons.delete_rounded,
+                      widget.previsto
+                          ? 'Não teve este mês'
+                          : 'Apagar lançamento',
+                      () => Navigator.pop(context, Apagar()),
+                      cor: cores.gasto,
+                    ),
+            ),
+            const SizedBox(height: 20),
+            ValorGrande(
+              centavos: centavos,
+              erros: erros,
+              ehEntrada: _ehEntrada,
+              mensagem: centavos == 0
+                  ? 'Digite um valor para salvar'
+                  : 'Valor pequeno demais para ${_vezes}x',
+            ),
+            _escolhas(cores),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
                 children: [
-                  const SizedBox(height: 10),
-                  Container(
-                    width: 40,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      color: cores.tintaSuave.withValues(alpha: 0.4),
-                      borderRadius: BorderRadius.circular(3),
+                  Expanded(
+                    child: campoDoNome(
+                      widget.editar == null
+                          ? 'Ex.: mercado 32,50 ontem'
+                          : 'Descrição (opcional)',
+                      aoEnviar: () {
+                        if (_frase case final f?) setState(() => _usarFrase(f));
+                      },
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Row(
-                      children: [
-                        _BotaoRedondo(
-                          Icons.close_rounded,
-                          'Fechar',
-                          () => Navigator.pop(context),
-                        ),
-                        Expanded(
-                          child: Center(
-                            child: SizedBox(
-                              width: 208,
-                              child: Alternador(
-                                opcoes: const ['Gasto', 'Entrada'],
-                                atual: _ehEntrada ? 1 : 0,
-                                aoMudar: (i) => _mudarTipo(i == 1),
-                              ),
-                            ),
-                          ),
-                        ),
-                        if (widget.editar == null)
-                          const SizedBox(width: 44)
-                        else
-                          _BotaoRedondo(
-                            Icons.delete_rounded,
-                            'Apagar lançamento',
-                            () => Navigator.pop(context, Apagar()),
-                            cor: cores.gasto,
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  _valor(cores),
-                  const SizedBox(height: 12),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Row(
-                      children: [
-                        Expanded(child: _campoDescricao(cores)),
-                        const SizedBox(width: 8),
-                        _botaoData(cores, hoje),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  _categorias(opcoes, cores),
-                  // Digitando a descrição, o teclado do aparelho ocupa o lugar.
-                  AnimatedSize(
-                    duration: duracao(context, 240),
-                    curve: curvaSaida,
-                    alignment: Alignment.topCenter,
-                    child:
-                        _focoDescricao.hasFocus &&
-                            MediaQuery.viewInsetsOf(context).bottom > 0
-                        ? const SizedBox(width: double.infinity, height: 12)
-                        : Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                            child: AnimatedSwitcher(
-                              duration: duracao(context, 180),
-                              child: _calendario
-                                  ? Calendario(
-                                      escolhido: _data,
-                                      hoje: hoje,
-                                      aoEscolher: (dia) => setState(() {
-                                        // Mantém a hora, para a ordem do dia.
-                                        _data = DateTime(
-                                          dia.year,
-                                          dia.month,
-                                          dia.day,
-                                          _data.hour,
-                                          _data.minute,
-                                          _data.second,
-                                        );
-                                        _calendario = false;
-                                      }),
-                                    )
-                                  : _Teclado(
-                                      aoDigitar: _digitar,
-                                      aoVoltar: _voltar,
-                                      aoLimpar: () => _voltar(tudo: true),
-                                    ),
-                            ),
-                          ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Toque(
-                      aoTocar: _salvar,
-                      rotulo: 'Salvar',
-                      raio: 28,
-                      escala: 0.98,
-                      child: Container(
-                        height: 56,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: cores.tinta,
-                          borderRadius: BorderRadius.circular(28),
-                        ),
-                        child: Text(
-                          widget.editar == null
-                              ? 'Salvar ${_ehEntrada ? 'entrada' : 'gasto'}'
-                              : 'Salvar alterações',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: cores.fundo,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+                  const SizedBox(width: 8),
+                  _botaoData(cores, hoje),
                 ],
               ),
             ),
-          ),
+            if (_frase case final f?)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                child: Pilula(
+                  _descreverFrase(f, hoje),
+                  rotulo: 'Usar ${_descreverFrase(f, hoje)}',
+                  icone: Icons.auto_awesome_rounded,
+                  aberta: true,
+                  aoTocar: () => setState(() => _usarFrase(f)),
+                ),
+              ),
+            const SizedBox(height: 12),
+            ChipsDeCategoria(
+              key: ValueKey(_ehEntrada),
+              opcoes: opcoes,
+              atual: _categoria,
+              aoMudar: (nome) => setState(() {
+                _categoria = nome;
+                _escolheuCategoria = true;
+              }),
+              aoCriar: _novaCategoria,
+            ),
+            painel(switch (_painel) {
+              _Painel.teclado => teclado,
+              _Painel.calendario => Calendario(
+                escolhido: _data,
+                hoje: hoje,
+                aoEscolher: (dia) => setState(() {
+                  // Mantém a hora, para a ordem do dia.
+                  _data = DateTime(
+                    dia.year,
+                    dia.month,
+                    dia.day,
+                    _data.hour,
+                    _data.minute,
+                    _data.second,
+                  );
+                  _painel = _Painel.teclado;
+                }),
+              ),
+              _Painel.parcelas => _EscolhaDeParcelas(
+                atual: _vezes,
+                aoEscolher: (n) => setState(() {
+                  _vezes = n;
+                  erros = 0;
+                  _painel = _Painel.teclado;
+                }),
+              ),
+              _Painel.pagamento => EscolhaDePagamento(
+                cartoes: widget.carteira.cartoes,
+                atual: _cartao,
+                aoEscolher: (c) => setState(() {
+                  _cartao = c;
+                  _painel = _Painel.teclado;
+                }),
+              ),
+              _Painel.devedor => _escolhaDeDevedor(cores),
+              _Painel.consumo => _escolhaDeConsumo(cores),
+              _Painel.garantia => _escolhaDeGarantia(hoje),
+            }),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: BotaoPrincipal(
+                widget.previsto
+                    ? (_ehEntrada ? 'Já recebi' : 'Já paguei')
+                    : widget.editar == null
+                    ? 'Salvar ${_ehEntrada ? 'entrada' : 'gasto'}'
+                    : 'Salvar alterações',
+                rotulo: 'Salvar',
+                aoTocar: _salvar,
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _valor(Cores cores) {
-    final cor = _centavos == 0
-        ? cores.tintaSuave
-        : _ehEntrada
-        ? cores.entrada
-        : cores.tinta;
+  String _descreverFrase(Frase f, DateTime hoje) => [
+    if (f.descricao.isNotEmpty) f.descricao,
+    '${f.ehEntrada ? '+ ' : ''}${formatarDinheiro(f.centavos)}',
+    if (f.vezes > 1) '${f.vezes}x',
+    if (!mesmoDia(f.data, hoje)) formatarDia(f.data, hoje),
+  ].join(' · ');
+
+  // Embaixo do valor: em quantas vezes, de onde sai e de quem é o gasto.
+  Widget _escolhas(Cores cores) {
+    final parcela = widget.editar?.parcela;
+    final cartao = widget.carteira.cartoes
+        .where((c) => c.codigo == _cartao)
+        .firstOrNull;
+    final devedor = _devedor.text.trim();
+    final vezes = _vezes == 1
+        ? 'À vista'
+        : centavos < _vezes
+        ? '${_vezes}x'
+        : descreverParcelas(centavos, _vezes);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      child: Column(
+        spacing: 8,
+        children: [
+          if (parcela != null)
+            Text(
+              'Parcela ${parcela.numero} de ${parcela.total} · você edita só esta',
+              style: letra(context, 13, suave: true),
+            ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: [
+              if (widget.editar == null && !_ehEntrada)
+                Pilula(
+                  vezes,
+                  rotulo: 'Parcelas: $vezes',
+                  aberta: _painel == _Painel.parcelas,
+                  aoTocar: () => _alternar(_Painel.parcelas),
+                ),
+              if (widget.carteira.cartoes.isNotEmpty &&
+                  (!_ehEntrada || _cartao != null))
+                Pilula(
+                  cartao?.nome ?? 'Da conta',
+                  rotulo: 'Pagamento: ${cartao?.nome ?? 'da conta'}',
+                  icone: cartao == null
+                      ? Icons.account_balance_rounded
+                      : Icons.credit_card_rounded,
+                  aberta: _painel == _Painel.pagamento,
+                  aoTocar: () => _alternar(_Painel.pagamento),
+                ),
+              if (!_ehEntrada)
+                Pilula(
+                  devedor.isEmpty ? 'É meu' : '$devedor me deve',
+                  rotulo:
+                      'De quem é: ${devedor.isEmpty ? 'meu' : '$devedor me deve'}',
+                  icone: Icons.person_rounded,
+                  aberta: _painel == _Painel.devedor,
+                  aoTocar: () => _alternar(_Painel.devedor),
+                ),
+              if (widget.carteira.temTrabalho)
+                PilulaDoLado(
+                  widget.carteira,
+                  trabalho: _trabalho,
+                  aoMudar: (v) => setState(() {
+                    _trabalho = v;
+                    _escolheuLado = true;
+                  }),
+                ),
+              if (!_ehEntrada &&
+                  (unidadeDe(nome.text) != null || _consumo.text.isNotEmpty))
+                Pilula(
+                  _consumo.text.isEmpty
+                      ? 'Quanto usou?'
+                      : '${_consumo.text} $_unidade',
+                  rotulo: 'Consumo da conta',
+                  icone: Icons.speed_rounded,
+                  aberta: _painel == _Painel.consumo,
+                  aoTocar: () => _alternar(_Painel.consumo),
+                ),
+              // Em compra pequena ninguém guarda a nota.
+              if (!_ehEntrada &&
+                  (_devolverAte != null ||
+                      _garantiaAte != null ||
+                      centavos >= 5000 && unidadeDe(nome.text) == null))
+                Pilula(
+                  _devolverAte == null && _garantiaAte == null
+                      ? 'Troca e garantia'
+                      : 'Com garantia',
+                  rotulo: 'Troca e garantia',
+                  icone: Icons.verified_rounded,
+                  aberta: _painel == _Painel.garantia,
+                  aoTocar: () => _alternar(_Painel.garantia),
+                ),
+              if (widget.editar != null && !widget.previsto && !_ehEntrada)
+                Pilula(
+                  'Não reconheço',
+                  icone: Icons.gpp_maybe_rounded,
+                  aoTocar: () => Navigator.pop(context, NaoReconhecer()),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  String get _unidade => unidadeDe(nome.text) ?? 'kWh';
+
+  Widget _escolhaDeConsumo(Cores cores) => Column(
+    children: [
+      Text(
+        'Está na conta, perto do total: quantos $_unidade no mês. Com duas contas eu separo o que você usou a mais do que ficou mais caro.',
+        textAlign: TextAlign.center,
+        style: letra(context, 14, suave: true).copyWith(height: 1.45),
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        controller: _consumo,
+        focusNode: _focoConsumo,
+        autofocus: true,
+        maxLength: 9,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        textInputAction: TextInputAction.done,
+        onChanged: (_) => setState(() {}),
+        onSubmitted: (_) => _alternar(_Painel.consumo),
+        style: letra(context, 15),
+        decoration: decorarCampo(cores, 'Consumo em $_unidade'),
+      ),
+    ],
+  );
+
+  // Comprou fora da loja: sete dias para desistir, contados da entrega
+  // (artigo 49 do Código de Defesa do Consumidor).
+  Widget _escolhaDeGarantia(DateTime hoje) {
+    DateTime mais(DateTime dia, int dias) =>
+        DateTime(dia.year, dia.month, dia.day + dias);
+    DateTime ate(int meses) =>
+        diaNoMes(somarMeses(mesDe(_data), meses), _data.day);
+    final internet = _devolverAte != null;
     return Column(
       children: [
-        TweenAnimationBuilder<double>(
-          key: ValueKey(_erros),
-          tween: Tween(begin: _erros == 0 ? 1 : 0, end: 1),
-          duration: duracao(context, 380),
-          builder: (context, v, filho) => Transform.translate(
-            offset: Offset(sin(v * pi * 5) * 10 * (1 - v), 0),
-            child: filho,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(
-                      text: 'R\$ ',
-                      style: TextStyle(
-                        fontSize: 24,
-                        letterSpacing: 0,
-                        fontWeight: FontWeight.w700,
-                        color: cores.tintaSuave,
-                      ),
-                    ),
-                    TextSpan(text: formatarNumero(_centavos)),
-                  ],
-                ),
-                style: TextStyle(
-                  fontSize: 54,
-                  height: 1.2,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -2,
-                  color: cor,
-                  fontFeatures: algarismosFixos,
-                ),
-              ),
-            ),
-          ),
+        Text(
+          internet
+              ? 'Dá para devolver até ${_devolverAte!.day} de ${nomeDoMes(_devolverAte!)}, sem dar motivo. O prazo de 7 dias conta da entrega.'
+              : 'Comprou pela internet? A lei dá 7 dias para desistir. Eu aviso antes de acabar.',
+          textAlign: TextAlign.center,
+          style: letra(context, 14, suave: true).copyWith(height: 1.45),
         ),
-        SizedBox(
-          height: 20,
-          child: Semantics(
-            liveRegion: true,
-            child: Text(
-              _erros > 0 ? 'Digite um valor para salvar' : '',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: cores.gasto,
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          alignment: WrapAlignment.center,
+          children: [
+            Pilula(
+              'Comprei pela internet',
+              icone: Icons.local_shipping_rounded,
+              aberta: internet,
+              aoTocar: () => setState(
+                () => _devolverAte = internet ? null : mais(_data, 7),
               ),
             ),
-          ),
+            if (internet)
+              Pilula(
+                'Chegou hoje',
+                aberta: mesmoDia(_devolverAte!, mais(hoje, 7)),
+                aoTocar: () => setState(() => _devolverAte = mais(hoje, 7)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Text('Garantia', style: letra(context, 14, suave: true)),
+        const SizedBox(height: 8),
+        Grade<DateTime?>(
+          opcoes: [
+            (null, 'Sem'),
+            (ate(3), '3 meses'),
+            (ate(6), '6 meses'),
+            (ate(12), '1 ano'),
+            (ate(24), '2 anos'),
+            (ate(36), '3 anos'),
+          ],
+          colunas: 3,
+          atual: _garantiaAte,
+          aoEscolher: (d) => setState(() => _garantiaAte = d),
         ),
       ],
     );
   }
 
-  Widget _campoDescricao(Cores cores) => TextField(
-    controller: _descricao,
-    focusNode: _focoDescricao,
-    textCapitalization: TextCapitalization.sentences,
-    textInputAction: TextInputAction.done,
-    maxLength: 60,
-    style: TextStyle(
-      fontSize: 15,
-      fontWeight: FontWeight.w600,
-      color: cores.tinta,
-    ),
-    decoration: InputDecoration(
-      counterText: '',
-      hintText: 'Descrição (opcional)',
-      hintStyle: TextStyle(color: cores.tintaSuave),
-      filled: true,
-      fillColor: cores.relevo,
-      isDense: true,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(24),
-        borderSide: BorderSide.none,
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(24),
-        borderSide: BorderSide(color: cores.tinta, width: 1.5),
-      ),
-    ),
-  );
+  Widget _escolhaDeDevedor(Cores cores) {
+    final quem = _devedor.text.trim();
+    final antes = historicoDe(quem, widget.carteira.todas, DateTime.now());
+    final conhecidos = {
+      for (final t in widget.carteira.todas) ?t.devedor,
+    }.take(6);
+    void usar(String nome) => setState(() {
+      _devedor.text = nome;
+      _painel = _Painel.teclado;
+      _focoDevedor.unfocus();
+    });
+    return Column(
+      children: [
+        Text(
+          quem.isEmpty || antes.deve == 0 && antes.dias == null
+              ? 'Você pagou, mas alguém vai devolver?'
+              : [
+                  if (antes.deve > 0)
+                    'Ainda deve ${formatarDinheiro(antes.deve)}',
+                  if (antes.dias case final d?)
+                    d == 0
+                        ? 'Costuma pagar no mesmo dia'
+                        : 'Costuma pagar em $d ${d == 1 ? 'dia' : 'dias'}',
+                ].join(' · '),
+          textAlign: TextAlign.center,
+          style: letra(context, 14, suave: true),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _devedor,
+          focusNode: _focoDevedor,
+          autofocus: true,
+          maxLength: 60,
+          textCapitalization: TextCapitalization.words,
+          textInputAction: TextInputAction.done,
+          onChanged: (_) => setState(() {}),
+          onSubmitted: (nome) => usar(nome.trim()),
+          style: letra(context, 15),
+          decoration: decorarCampo(cores, 'Quem vai devolver'),
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          alignment: WrapAlignment.center,
+          children: [
+            Pilula('É meu mesmo', aoTocar: () => usar('')),
+            for (final nome in conhecidos)
+              Pilula(nome, aoTocar: () => usar(nome)),
+          ],
+        ),
+      ],
+    );
+  }
 
   Widget _botaoData(Cores cores, DateTime hoje) {
     final texto = formatarDia(_data, hoje);
+    final aberto = _painel == _Painel.calendario;
     return Toque(
-      aoTocar: () {
-        _focoDescricao.unfocus();
-        setState(() => _calendario = !_calendario);
-      },
+      aoTocar: () => _alternar(_Painel.calendario),
       rotulo: 'Data: $texto',
-      marcado: _calendario,
+      marcado: aberto,
       raio: 24,
       child: Container(
         height: 48,
         padding: const EdgeInsets.symmetric(horizontal: 16),
         decoration: BoxDecoration(
-          color: _calendario ? cores.tinta : cores.relevo,
+          color: aberto ? cores.tinta : cores.relevo,
           borderRadius: BorderRadius.circular(24),
         ),
         child: Row(
@@ -401,7 +629,7 @@ class _FolhaLancamentoState extends State<FolhaLancamento> {
             Icon(
               Icons.calendar_today_rounded,
               size: 16,
-              color: _calendario ? cores.fundo : cores.tintaSuave,
+              color: aberto ? cores.fundo : cores.tintaSuave,
             ),
             const SizedBox(width: 8),
             Text(
@@ -409,7 +637,7 @@ class _FolhaLancamentoState extends State<FolhaLancamento> {
               style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w700,
-                color: _calendario ? cores.fundo : cores.tinta,
+                color: aberto ? cores.fundo : cores.tinta,
               ),
             ),
           ],
@@ -417,129 +645,23 @@ class _FolhaLancamentoState extends State<FolhaLancamento> {
       ),
     );
   }
+}
 
-  Widget _categorias(List<String> opcoes, Cores cores) => SizedBox(
-    height: 44,
-    child: SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Row(
-        spacing: 8,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [for (final nome in opcoes) _chip(nome, cores)],
-      ),
-    ),
+class _EscolhaDeParcelas extends StatelessWidget {
+  final int atual;
+  final ValueChanged<int> aoEscolher;
+  const _EscolhaDeParcelas({required this.atual, required this.aoEscolher});
+
+  @override
+  Widget build(BuildContext context) => Grade<int>(
+    opcoes: [
+      (1, 'À vista'),
+      for (final n in [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 18, 21, 24])
+        (n, '${n}x'),
+    ],
+    atual: atual,
+    aoEscolher: aoEscolher,
   );
-
-  Widget _chip(String nome, Cores cores) {
-    final marcada = nome == _categoria;
-    return Toque(
-      key: marcada ? _chipMarcado : null,
-      aoTocar: () => setState(() => _categoria = nome),
-      rotulo: nome,
-      marcado: marcada,
-      raio: 22,
-      child: AnimatedContainer(
-        duration: duracao(context, 160),
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: marcada ? corDe(nome).withValues(alpha: 0.2) : cores.relevo,
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(
-            width: 1.5,
-            color: marcada ? corDe(nome) : corDe(nome).withValues(alpha: 0),
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(iconeDe(nome), size: 18, color: corDe(nome)),
-            const SizedBox(width: 8),
-            Text(
-              nome,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                color: cores.tinta,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _BotaoRedondo extends StatelessWidget {
-  final IconData icone;
-  final String rotulo;
-  final VoidCallback aoTocar;
-  final Color? cor;
-  const _BotaoRedondo(this.icone, this.rotulo, this.aoTocar, {this.cor});
-
-  @override
-  Widget build(BuildContext context) {
-    final cores = Cores.de(context);
-    return Toque(
-      aoTocar: aoTocar,
-      rotulo: rotulo,
-      raio: 22,
-      child: Container(
-        width: 44,
-        height: 44,
-        decoration: BoxDecoration(shape: BoxShape.circle, color: cores.relevo),
-        child: Icon(icone, size: 20, color: cor ?? cores.tinta),
-      ),
-    );
-  }
-}
-
-class _Teclado extends StatelessWidget {
-  final ValueChanged<String> aoDigitar;
-  final VoidCallback aoVoltar, aoLimpar;
-  const _Teclado({
-    required this.aoDigitar,
-    required this.aoVoltar,
-    required this.aoLimpar,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final cores = Cores.de(context);
-    Widget tecla(String nome) => Expanded(
-      child: Toque(
-        aoTocar: nome == '⌫' ? aoVoltar : () => aoDigitar(nome),
-        aoSegurar: nome == '⌫' ? aoLimpar : null,
-        rotulo: nome == '⌫' ? 'Apagar algarismo' : nome,
-        escala: 0.85,
-        child: SizedBox(
-          height: 54,
-          child: Center(
-            child: nome == '⌫'
-                ? Icon(Icons.backspace_rounded, size: 22, color: cores.tinta)
-                : Text(
-                    nome,
-                    style: TextStyle(
-                      fontSize: 25,
-                      fontWeight: FontWeight.w700,
-                      color: cores.tinta,
-                    ),
-                  ),
-          ),
-        ),
-      ),
-    );
-    return Column(
-      children: [
-        for (final linha in const [
-          ['1', '2', '3'],
-          ['4', '5', '6'],
-          ['7', '8', '9'],
-          ['00', '0', '⌫'],
-        ])
-          Row(children: [for (final nome in linha) tecla(nome)]),
-      ],
-    );
-  }
 }
 
 class Calendario extends StatefulWidget {

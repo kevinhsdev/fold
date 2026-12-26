@@ -10,7 +10,7 @@ Cada linha do código já tem um comentário explicando o que faz. Este arquivo 
 - *Stateless* (sem estado): depois de desenhado, não muda. Ex.: `MeuApp` em `main.dart`.
 - *Stateful* (com estado): guarda dados que mudam e se redesenha. Ex.: `Casca`, que guarda o mês e a aba escolhidos.
 
-**3. `setState`.** É como avisamos o Flutter: "mudei os dados, desenhe a tela de novo". Sem ele, o dado mudaria na memória mas a tela continuaria mostrando a versão antiga. A lista de lançamentos usa a mesma ideia com outro nome: a `Carteira` é um `ChangeNotifier`, e o `notifyListeners()` avisa as duas telas de uma vez.
+**3. `setState`.** É como avisamos o Flutter: "mudei os dados, desenhe a tela de novo". Sem ele, o dado mudaria na memória mas a tela continuaria mostrando a versão antiga. A lista de lançamentos usa a mesma ideia com outro nome: a `Carteira` é um `ChangeNotifier`, e o `notifyListeners()` avisa todas as telas de uma vez.
 
 **4. `build()`.** É a função que descreve a tela. O Flutter chama ela de novo a cada mudança. É por isso que o saldo é recalculado dentro do `build`: sempre bate com a lista.
 
@@ -33,7 +33,7 @@ Cada linha do código já tem um comentário explicando o que faz. Este arquivo 
 | Algarismos que rolam | `NumeroRolante` em `componentes.dart` | O usuário percebe que o valor mudou e para que lado |
 | Algarismos de largura fixa | `algarismosFixos` em `tema.dart` | O número não "treme" e os valores ficam alinhados |
 | Gasto em preto, entrada em verde | `_Item` em `tela_inicio.dart` | Vermelho em todo almoço parece bronca |
-| Teclado próprio, em centavos | `_Teclado` em `folha_lancamento.dart` | Mesmo jeito do Pix: não existe vírgula no lugar errado |
+| Teclado próprio, em centavos | `Teclado` em `teclado.dart` | Mesmo jeito do Pix: não existe vírgula no lugar errado |
 | O app recua quando a folha sobe | `casca.dart` | Mostra que a tela continua ali atrás; os dois andam juntos até no arraste |
 | Botão encolhe ao toque | `Toque` em `componentes.dart` | A resposta aparece no instante em que o dedo encosta |
 | Animação desligada se o aparelho pede | `duracao` em `tema.dart` | Algumas pessoas passam mal com movimento |
@@ -44,7 +44,7 @@ Cada linha do código já tem um comentário explicando o que faz. Este arquivo 
 
 **Por que Flutter?** Com um código só, o app roda em Android, iOS, Web e Desktop.
 
-**Onde os dados ficam salvos?** No próprio celular, com a biblioteca `shared_preferences` (no Android ela usa o armazenamento interno do app). Se desinstalar o app, os dados somem.
+**Onde os dados ficam salvos?** No próprio celular, com a biblioteca `shared_preferences` (no Android ela usa o armazenamento interno do app). Se desinstalar o app, os dados somem, a não ser que a pessoa tenha uma conta.
 
 **Por que o valor é sempre positivo e existe o campo `ehEntrada`?** Fica mais simples para o usuário (ele não precisa digitar sinal de menos) e para somar separado entradas e gastos.
 
@@ -60,4 +60,24 @@ Cada linha do código já tem um comentário explicando o que faz. Este arquivo 
 
 **Como vocês testaram?** Com testes automáticos (`flutter test`): contas, datas, formatação e leitura dos dados antigos, e testes que abrem o app para lançar, editar, trocar a data, apagar e desfazer, em três tamanhos de tela e nos dois temas.
 
-**O que vocês melhorariam?** Categorias próprias, lançamentos que se repetem todo mês e metas de gasto.
+**O que vocês melhorariam?** Notificação antes de a conta vencer e ligação direta com o banco.
+
+**Como funciona a conta?** O app salva primeiro no aparelho e anota o que falta enviar. A `Conta` manda essas mudanças para a API e recebe de volta tudo o que a conta tem. Sem internet, a fila espera e o app tenta de novo a cada 30 segundos.
+
+**Como funciona uma conta fixa?** Ela é uma regra ("Internet, dia 10, R$ 99"), e não doze lançamentos prontos. O lançamento só nasce quando a pessoa paga. O código dele é o da regra com o mês no fim (`...202612`), então o app sabe se dezembro foi pago e dois aparelhos nunca criam o mesmo pagamento em dobro.
+
+**Por que a compra no cartão não sai do saldo na hora?** Porque o dinheiro ainda está na conta. Cada compra cai na fatura certa pelo dia de fechamento, e o saldo só muda quando a fatura é marcada como paga.
+
+**Como o extrato importado duas vezes não duplica?** O código de cada linha é calculado a partir do que está escrito nela. O mesmo arquivo gera sempre os mesmos códigos.
+
+**O extrato é enviado para algum lugar?** O arquivo, não: ele é lido no próprio aparelho. Só os lançamentos que a pessoa escolher ficam no app e, se ela tiver conta, sincronizam.
+
+**Como o app separa a casa do consultório?** Cada lançamento diz se é do negócio. A retirada é um lançamento só, visto de dois jeitos: saída no consultório e entrada em casa. Como não são dois, no total ela nunca conta em dobro.
+
+**Como ele acha uma compra estranha?** Só com regras, sem inteligência artificial: a mesma cobrança duas vezes no dia, um valor três vezes maior que o de costume naquele lugar, ou o maior gasto de todos num lugar novo. O aviso aparece quando a pessoa abre o app.
+
+**Como ele entende a fala?** Quem transforma voz em texto é o serviço do próprio celular. O app só lê o texto: acha o valor, a data e o nome, ou reconhece a pergunta.
+
+**A foto da etiqueta vai para a internet?** Não. O texto é lido no celular, e a foto é apagada em seguida. O preço é o número escrito maior.
+
+**E se a internet cair no meio do envio?** Cada lançamento tem um código único (UUID) criado no aparelho. Se for enviado duas vezes, a API entende que é o mesmo e não duplica.

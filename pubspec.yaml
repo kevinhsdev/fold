@@ -6,8 +6,8 @@ name: controle_gastos
 description: App simples para controlar gastos e entradas de dinheiro.
 # Impede publicar sem querer no pub.dev (repositório público de pacotes).
 publish_to: 'none'
-# Versão do app: 2.0.0 é a versão "visível", +2 é o número do build.
-version: 2.0.0+2
+# Versão do app: 3.0.0 é a versão "visível", +3 é o número do build.
+version: 3.1.0+4
 
 # Versões do Dart aceitas pelo projeto (3.10 ou mais novo).
 environment:
@@ -18,11 +18,20 @@ dependencies:
   # O próprio Flutter (widgets, telas, botões...).
   flutter:
     sdk: flutter
+  # Abrem a planilha: um .xlsx é um .zip cheio de XML.
+  archive: ^3.6.1
+  xml: ^6.6.1
+  # Cria o código de cada linha do extrato importado.
+  crypto: ^3.0.0
+  # Abre a janela para escolher o arquivo do extrato.
+  file_selector: ^1.0.0
   # Componentes visuais do Material Design (botões, cartões, listas...).
   # Desde o Flutter 3.47 eles ficam neste pacote separado.
   material_ui: ^1.11.0
   # Salva dados simples na memória do celular (chave -> valor).
   shared_preferences: ^2.3.0
+  # Conversa com a API de Finanças, quando a pessoa cria uma conta.
+  http: ^1.7.0
 
 # Bibliotecas usadas só durante o desenvolvimento.
 dev_dependencies:
@@ -35,6 +44,10 @@ dev_dependencies:
 flutter:
   # Libera os ícones do Material Design (Icons.add, Icons.delete...).
   uses-material-design: true
+  # O ícone do app e as marcas dos bancos, usadas no desenho dos cartões.
+  assets:
+    - assets/icone.png
+    - assets/marcas/
   # Fonte Manrope (licença livre OFL, ver assets/fonts/OFL.txt).
   # Cada arquivo é um "peso" (grossura) da letra.
   fonts:

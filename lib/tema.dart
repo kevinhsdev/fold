@@ -5,6 +5,7 @@
 
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'transacao.dart' show categoriaDaRetirada, iconesCriados;
 
 class Cores {
   final Color fundo;
@@ -68,12 +69,48 @@ const Map<String, (IconData, Color)> _categorias = {
   'Salário': (Icons.payments_rounded, Color(0xFF24A66B)),
   'Freela': (Icons.bolt_rounded, Color(0xFF24A66B)),
   'Presente': (Icons.redeem_rounded, Color(0xFF24A66B)),
+  'Reembolso': (Icons.replay_rounded, Color(0xFF24A66B)),
+  categoriaDaRetirada: (Icons.storefront_rounded, Color(0xFF17A9A3)),
 };
 const _semCategoria = (Icons.category_rounded, Color(0xFF87918B));
 
-IconData iconeDe(String categoria) =>
-    (_categorias[categoria] ?? _semCategoria).$1;
-Color corDe(String categoria) => (_categorias[categoria] ?? _semCategoria).$2;
+// Os que dá para escolher ao criar uma categoria. A chave é o que fica salvo.
+const Map<String, (IconData, Color)> iconesDisponiveis = {
+  'pets': (Icons.pets_rounded, Color(0xFFB9794A)),
+  'filhos': (Icons.child_care_rounded, Color(0xFFE9557A)),
+  'roupas': (Icons.checkroom_rounded, Color(0xFF8C6CF0)),
+  'beleza': (Icons.content_cut_rounded, Color(0xFFD65DB1)),
+  'compras': (Icons.shopping_bag_rounded, Color(0xFFF28A3C)),
+  'carro': (Icons.directions_car_rounded, Color(0xFF3E8EF0)),
+  'viagem': (Icons.flight_rounded, Color(0xFF17A9A3)),
+  'academia': (Icons.fitness_center_rounded, Color(0xFFE05A47)),
+  'musica': (Icons.music_note_rounded, Color(0xFF8C6CF0)),
+  'jogos': (Icons.sports_esports_rounded, Color(0xFFE2B01F)),
+  'celular': (Icons.smartphone_rounded, Color(0xFF3E8EF0)),
+  'assinaturas': (Icons.subscriptions_rounded, Color(0xFFE05A47)),
+  'trabalho': (Icons.work_rounded, Color(0xFFB9794A)),
+  'fe': (Icons.volunteer_activism_rounded, Color(0xFFE9557A)),
+  'impostos': (Icons.receipt_long_rounded, Color(0xFF87918B)),
+  'investimentos': (Icons.trending_up_rounded, Color(0xFF24A66B)),
+};
+
+(IconData, Color) _visual(String categoria) =>
+    _categorias[categoria] ??
+    iconesDisponiveis[iconesCriados[categoria]] ??
+    _semCategoria;
+IconData iconeDe(String categoria) => _visual(categoria).$1;
+Color corDe(String categoria) => _visual(categoria).$2;
+
+// Fundo dos cartões de crédito, do canto claro ao escuro. O texto por cima é
+// sempre branco, então todos são escuros o bastante para ele.
+const List<(Color, Color)> coresDosCartoes = [
+  (Color(0xFF3B4440), Color(0xFF141816)), // grafite
+  (Color(0xFF7A3FC4), Color(0xFF3F1574)), // roxo
+  (Color(0xFF17754D), Color(0xFF0A3A26)), // verde
+  (Color(0xFF2160AE), Color(0xFF0D2C57)), // azul
+  (Color(0xFFB24A1C), Color(0xFF5E2107)), // laranja
+  (Color(0xFFB02A4C), Color(0xFF570F22)), // vinho
+];
 
 // Curvas: começam rápido e pousam devagar, a resposta parece imediata.
 const curvaSaida = Cubic(0.23, 1, 0.32, 1);

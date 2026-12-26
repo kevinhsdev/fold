@@ -93,4 +93,34 @@ void main() {
       ('Lazer', 250),
     ]);
   });
+
+  test('parcelas somam o total e respeitam o fim do mês', () {
+    expect(dividir(10000, 3), [3334, 3333, 3333]);
+    expect(descreverParcelas(10000, 3), '1x de R\$ 33,34 e 2x de R\$ 33,33');
+    final compra = parcelar(criar(10000, data: DateTime(2026, 12, 31)), 3);
+    expect(compra.map((t) => t.data), [
+      DateTime(2026, 12, 31),
+      DateTime(2027, 1, 31),
+      DateTime(2027, 2, 28),
+    ]);
+    expect(compra.map((t) => t.parcela!.numero), [1, 2, 3]);
+    expect({for (final t in compra) t.codigo}, hasLength(3));
+    expect({for (final t in compra) t.parcela!.compra}, hasLength(1));
+  });
+
+  test('limite: 80% é perto, exatamente 100% ainda não estourou', () {
+    expect(situacaoDoLimite(7999, 10000), Situacao.tranquilo);
+    expect(situacaoDoLimite(8000, 10000), Situacao.perto);
+    expect(situacaoDoLimite(10000, 10000), Situacao.perto);
+    expect(situacaoDoLimite(10001, 10000), Situacao.estourado);
+  });
+
+  test('o código é um UUID que a API aceita', () {
+    expect(
+      novoCodigo(),
+      matches(
+        r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+      ),
+    );
+  });
 }
