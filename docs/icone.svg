@@ -1,0 +1,9 @@
+<!-- Desenho original do ícone: uma carteira cheia, com aba, corpo e fecho. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <rect width="100" height="100" rx="24" fill="#5DD69B"/>
+  <g transform="translate(20 22)">
+    <path fill="#0A2A1E" d="M0 10A10 10 0 0 1 10 0H40A10 10 0 0 1 50 10Z"/>
+    <path fill="#0A2A1E" d="M0 15H48A12 12 0 0 1 60 27V44A12 12 0 0 1 48 56H12A12 12 0 0 1 0 44Z"/>
+    <circle cx="46" cy="35.5" r="6" fill="#5DD69B"/>
+  </g>
+</svg>
