@@ -6,12 +6,12 @@ name: controle_gastos
 description: App simples para controlar gastos e entradas de dinheiro.
 # Impede publicar sem querer no pub.dev (repositório público de pacotes).
 publish_to: 'none'
-# Versão do app: 1.0.0 é a versão "visível", +1 é o número do build.
-version: 1.0.0+1
+# Versão do app: 2.0.0 é a versão "visível", +2 é o número do build.
+version: 2.0.0+2
 
-# Versões do Dart aceitas pelo projeto (qualquer 3.x).
+# Versões do Dart aceitas pelo projeto (3.10 ou mais novo).
 environment:
-  sdk: '>=3.0.0 <4.0.0'
+  sdk: '>=3.10.0 <4.0.0'
 
 # Bibliotecas que o app precisa para funcionar.
 dependencies:

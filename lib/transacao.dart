@@ -1,97 +1,176 @@
 // =====================================================================
-// transacao.dart — O "MODELO" do app.
-// Aqui fica só a REGRA DE NEGÓCIO: o que é uma transação, como somar
-// e como formatar. Não tem nada de tela aqui (nenhum import do Flutter),
-// por isso dá para testar este arquivo sozinho.
+// transacao.dart: O "MODELO" do app.
+// Só a REGRA DE NEGÓCIO: o que é um lançamento, como somar e como
+// formatar. Nada de tela aqui (nenhum import do Flutter), por isso dá
+// para testar este arquivo sozinho.
 // =====================================================================
 
-// Lista fixa de categorias que aparecem no formulário.
-// "const" = valor que nunca muda, criado uma vez só na compilação.
-const List<String> categorias = [
-  'Alimentação', // comida, mercado, lanche
-  'Transporte', // ônibus, gasolina, Uber
-  'Moradia', // aluguel, luz, água, internet
-  'Saúde', // farmácia, consulta, academia
-  'Lazer', // cinema, jogos, passeios
-  'Estudos', // faculdade, livros, cursos
-  'Salário', // dinheiro que entra do trabalho
-  'Outros', // qualquer coisa que não se encaixa acima
+// As categorias mudam com o tipo: ninguém recebe dinheiro de "Transporte".
+const List<String> categoriasDeGasto = [
+  'Alimentação',
+  'Transporte',
+  'Moradia',
+  'Saúde',
+  'Lazer',
+  'Estudos',
+  'Outros',
+];
+const List<String> categoriasDeEntrada = [
+  'Salário',
+  'Freela',
+  'Presente',
+  'Outros',
 ];
 
-// Uma CLASSE é um "molde". Cada Transacao é um lançamento:
-// ex.: "Almoço, R$ 25,00, gasto, Alimentação, 13/11/2026".
-class Transacao {
-  // "final" = depois de criado, o valor do campo não pode ser trocado.
-  final String descricao; // texto digitado pelo usuário, ex.: "Almoço"
-  final double valor; // sempre positivo, ex.: 25.0
-  final bool ehEntrada; // true = dinheiro entrando, false = gasto
-  final String categoria; // uma das opções da lista "categorias"
-  final DateTime data; // dia e hora em que foi lançada
+int _ultimoId = 0;
 
-  // CONSTRUTOR: função especial que cria um objeto Transacao.
-  // "required" obriga quem cria a passar todos os campos.
+// Cria um id que nunca se repete neste aparelho (a hora, sempre crescendo).
+int novoId() {
+  final agora = DateTime.now().microsecondsSinceEpoch;
+  return _ultimoId = agora > _ultimoId ? agora : _ultimoId + 1;
+}
+
+class Transacao {
+  final int id; // identifica o lançamento ao editar, apagar e desfazer
+  final String descricao;
+  // Dinheiro em CENTAVOS inteiros: double erra conta (0.1 + 0.2 != 0.3).
+  final int centavos; // sempre positivo
+  final bool ehEntrada; // true = dinheiro entrando, false = gasto
+  final String categoria;
+  final DateTime data;
+  final bool exemplo; // veio do botão "Ver com exemplos"
+
   Transacao({
-    required this.descricao, // "this.descricao" já guarda no campo acima
-    required this.valor,
+    int? id,
+    required this.descricao,
+    required this.centavos,
     required this.ehEntrada,
     required this.categoria,
     required this.data,
-  });
+    this.exemplo = false,
+  }) : id = id ?? novoId();
 
-  // Converte o objeto em um MAPA (chave -> valor).
-  // Precisamos disso para transformar em texto JSON e salvar no celular.
-  Map<String, dynamic> paraMapa() {
-    return {
-      'descricao': descricao, // String já é salvável
-      'valor': valor, // double já é salvável
-      'ehEntrada': ehEntrada, // bool já é salvável
-      'categoria': categoria, // String já é salvável
-      'data': data.toIso8601String(), // DateTime vira texto "2026-11-13T10:30:00"
-    };
-  }
+  // Positivo se entrou, negativo se saiu.
+  int get comSinal => ehEntrada ? centavos : -centavos;
 
-  // "factory" é um construtor que monta o objeto a partir de outra coisa.
-  // Aqui: recebe o mapa lido do celular e devolve uma Transacao.
-  factory Transacao.deMapa(Map<String, dynamic> mapa) {
-    return Transacao(
-      descricao: mapa['descricao'], // pega o texto salvo
-      valor: (mapa['valor'] as num).toDouble(), // JSON pode devolver 25 (int); garantimos double
-      ehEntrada: mapa['ehEntrada'], // pega o true/false salvo
-      categoria: mapa['categoria'], // pega a categoria salva
-      data: DateTime.parse(mapa['data']), // texto "2026-11-13T..." volta a ser DateTime
-    );
-  }
+  Map<String, dynamic> paraMapa() => {
+    'id': id,
+    'descricao': descricao,
+    'centavos': centavos,
+    'ehEntrada': ehEntrada,
+    'categoria': categoria,
+    'data': data.toIso8601String(),
+    if (exemplo) 'exemplo': true,
+  };
+
+  // Lê também o formato da versão 1.0, que salvava "valor" em reais e sem id.
+  factory Transacao.deMapa(Map<String, dynamic> mapa) => Transacao(
+    id: mapa['id'] as int?,
+    descricao: mapa['descricao'] as String,
+    centavos:
+        mapa['centavos'] as int? ?? ((mapa['valor'] as num) * 100).round(),
+    ehEntrada: mapa['ehEntrada'] as bool,
+    categoria: mapa['categoria'] as String,
+    data: DateTime.parse(mapa['data'] as String),
+    exemplo: mapa['exemplo'] as bool? ?? false,
+  );
 }
 
-// Soma os valores da lista. Se entrada for true, soma só as entradas;
-// se for false, soma só os gastos.
-double somar(List<Transacao> lista, {required bool entrada}) {
-  double total = 0; // começa em zero
-  for (final t in lista) { // passa por cada transação da lista
-    if (t.ehEntrada == entrada) { // é do tipo que queremos?
-      total += t.valor; // então soma no total
+// ------------------------------ CONTAS -------------------------------
+
+int somar(Iterable<Transacao> lista, {required bool entrada}) => lista
+    .where((t) => t.ehEntrada == entrada)
+    .fold(0, (total, t) => total + t.centavos);
+
+int saldo(Iterable<Transacao> lista) =>
+    lista.fold(0, (total, t) => total + t.comSinal);
+
+// Um mês é representado pelo seu dia 1. DateTime(2026, 0) vira dez/2025.
+DateTime mesDe(DateTime data) => DateTime(data.year, data.month);
+DateTime somarMeses(DateTime mes, int n) => DateTime(mes.year, mes.month + n);
+int diasNoMes(DateTime mes) => DateTime(mes.year, mes.month + 1, 0).day;
+bool mesmoDia(DateTime a, DateTime b) =>
+    a.year == b.year && a.month == b.month && a.day == b.day;
+
+List<Transacao> doMes(Iterable<Transacao> lista, DateTime mes) =>
+    lista.where((t) => mesDe(t.data) == mes).toList();
+
+// Quanto já tinha sido gasto ao fim de cada dia: [dia 1, dia 1+2, ...].
+List<int> gastoAcumulado(
+  Iterable<Transacao> lista,
+  DateTime mes, {
+  required int ateDia,
+}) {
+  final porDia = List.filled(ateDia, 0);
+  for (final t in doMes(lista, mes)) {
+    if (!t.ehEntrada && t.data.day <= ateDia) {
+      porDia[t.data.day - 1] += t.centavos;
     }
   }
-  return total; // devolve o resultado
-}
-
-// Transforma 1234.5 em "R$ 1.234,50" (padrão brasileiro).
-String formatarDinheiro(double valor) {
-  final sinal = valor < 0 ? '-' : ''; // se for negativo, guarda o "-"
-  final partes = valor.abs().toStringAsFixed(2).split('.'); // abs() tira o sinal; "1234.50" vira ["1234", "50"]
-  final inteiro = partes[0]; // parte antes da vírgula: "1234"
-  String comPontos = ''; // vamos montar "1.234" letra por letra
-  for (int i = 0; i < inteiro.length; i++) { // passa por cada dígito
-    final faltam = inteiro.length - i; // quantos dígitos faltam até o fim
-    if (i > 0 && faltam % 3 == 0) comPontos += '.'; // a cada 3 dígitos (contando do fim), põe um ponto
-    comPontos += inteiro[i]; // adiciona o dígito
+  for (var i = 1; i < ateDia; i++) {
+    porDia[i] += porDia[i - 1];
   }
-  return '${sinal}R\$ $comPontos,${partes[1]}'; // junta: sinal + "R$ " + "1.234" + "," + "50"
+  return porDia;
 }
 
-// Transforma uma data em "13/11/2026".
-String formatarData(DateTime data) {
-  final dia = data.day.toString().padLeft(2, '0'); // 5 vira "05"
-  final mes = data.month.toString().padLeft(2, '0'); // 3 vira "03"
-  return '$dia/$mes/${data.year}'; // junta tudo com barras
+// Gasto por categoria, da maior para a menor.
+List<MapEntry<String, int>> porCategoria(Iterable<Transacao> lista) {
+  final totais = <String, int>{};
+  for (final t in lista.where((t) => !t.ehEntrada)) {
+    totais[t.categoria] = (totais[t.categoria] ?? 0) + t.centavos;
+  }
+  return totais.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+}
+
+// ---------------------------- FORMATAÇÃO -----------------------------
+
+// 123450 vira "1.234,50".
+String formatarNumero(int centavos) {
+  final valor = centavos.abs();
+  final inteiro = (valor ~/ 100).toString().replaceAllMapped(
+    RegExp(r'(\d)(?=(\d{3})+$)'),
+    (m) => '${m[1]}.',
+  );
+  return '$inteiro,${(valor % 100).toString().padLeft(2, '0')}';
+}
+
+String formatarDinheiro(int centavos) =>
+    '${centavos < 0 ? '− ' : ''}R\$ ${formatarNumero(centavos)}';
+
+const _meses = [
+  'janeiro',
+  'fevereiro',
+  'março',
+  'abril',
+  'maio',
+  'junho',
+  'julho',
+  'agosto',
+  'setembro',
+  'outubro',
+  'novembro',
+  'dezembro',
+];
+const _diasDaSemana = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
+
+String nomeDoMes(DateTime mes) => _meses[mes.month - 1];
+String mesCurto(DateTime mes) => nomeDoMes(mes).substring(0, 3);
+
+// "Dezembro", ou "Dezembro 2025" quando não é o ano atual.
+String tituloDoMes(DateTime mes, DateTime hoje) {
+  final nome = nomeDoMes(mes);
+  final maiusculo = nome[0].toUpperCase() + nome.substring(1);
+  return mes.year == hoje.year ? maiusculo : '$maiusculo ${mes.year}';
+}
+
+// "Hoje", "Ontem", "qui, 12 de dez" ou "12 de dez de 2025".
+String formatarDia(DateTime data, DateTime hoje) {
+  if (mesmoDia(data, hoje)) return 'Hoje';
+  if (mesmoDia(data, DateTime(hoje.year, hoje.month, hoje.day - 1))) {
+    return 'Ontem';
+  }
+  final dia = '${data.day} de ${mesCurto(data)}';
+  return data.year == hoje.year
+      ? '${_diasDaSemana[data.weekday - 1]}, $dia'
+      : '$dia de ${data.year}';
 }

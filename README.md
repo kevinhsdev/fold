@@ -5,7 +5,7 @@
 **👉 Abrir o app: https://kevinhsdev.github.io/fold/**
 (no celular, abra no navegador e use "Adicionar à tela inicial" para ele virar um ícone)
 
-App em **Flutter** para controlar o próprio dinheiro: você lança o que **gastou** e o que **recebeu**, e o app mostra o **saldo**. Os dados ficam salvos no celular, então nada se perde ao fechar o app.
+App em **Flutter** para controlar o próprio dinheiro: você lança o que **gastou** e o que **recebeu**, e o app mostra **quanto sobrou no mês**, para onde foi e se você está gastando mais ou menos que no mês passado. Os dados ficam salvos no celular, então nada se perde ao fechar o app.
 
 ## Equipe
 
@@ -23,33 +23,43 @@ Muita gente (principalmente estudante) não sabe para onde vai o dinheiro do mê
 
 | # | Requisito | Onde está no código |
 |---|---|---|
-| RF01 | Cadastrar um gasto ou uma entrada (descrição, valor, categoria) | `lib/tela_adicionar.dart` |
-| RF02 | Validar o formulário (descrição obrigatória, valor maior que zero) | `_validarValor` e `validator` em `tela_adicionar.dart` |
-| RF03 | Listar os lançamentos, do mais novo para o mais antigo | `ListView.builder` em `lib/tela_inicial.dart` |
-| RF04 | Mostrar saldo, total de entradas e total de gastos | `_cartaoResumo` em `tela_inicial.dart` + `somar` em `transacao.dart` |
-| RF05 | Apagar um lançamento arrastando para o lado, com opção de desfazer | `Dismissible` + `_remover` em `tela_inicial.dart` |
-| RNF01 | Salvar os dados no celular | `_salvar` / `_carregar` com `shared_preferences` |
-| RNF02 | Interface simples, em português, com cores (verde = entrada, vermelho = gasto) | `lib/tema.dart` + telas |
+| RF01 | Lançar um gasto ou uma entrada (valor, descrição, categoria e data) | `lib/folha_lancamento.dart` |
+| RF02 | Digitar o valor em centavos, como no Pix, e não salvar sem valor | `_digitar` e `_salvar` em `folha_lancamento.dart` |
+| RF03 | Editar um lançamento tocando nele | `_abrirFolha` em `lib/casca.dart` |
+| RF04 | Apagar pela lixeira ou arrastando, com opção de desfazer | `Dismissible` em `lib/tela_inicio.dart` + `casca.dart` |
+| RF05 | Ver um mês de cada vez: quanto sobrou, entrou e saiu | `SeletorDeMes` em `tela_inicio.dart` |
+| RF06 | Comparar os gastos com os do mês anterior, dia a dia | `CartaoRitmo` em `lib/graficos.dart` |
+| RF07 | Ver os gastos por categoria e os últimos seis meses | `lib/tela_analise.dart` |
+| RF08 | Experimentar com dados de exemplo e limpar depois | `adicionarExemplos` em `lib/carteira.dart` |
+| RNF01 | Salvar os dados no aparelho, sem internet | `carteira.dart` com `shared_preferences` |
+| RNF02 | Tema claro e escuro | `lib/tema.dart` |
+| RNF03 | Funcionar no celular e no computador, com texto ampliado e menos movimento quando o aparelho pede | `casca.dart` e `duracao` em `tema.dart` |
 
 ## Estrutura do projeto
 
 ```
 lib/
-  main.dart            → ponto de partida: liga o app e aplica o tema
-  tema.dart            → identidade visual: cores, fonte, botões, campos, ícones das categorias
-  transacao.dart       → MODELO: classe Transacao, soma e formatação (sem tela)
-  tela_inicial.dart    → tela principal: saldo + lista + salvar/carregar
-  tela_adicionar.dart  → formulário de novo lançamento
+  main.dart             → ponto de partida: liga o app e aplica o tema
+  transacao.dart        → MODELO: classe Transacao, contas e formatação (sem tela)
+  carteira.dart         → a lista de lançamentos: lê, salva, apaga e restaura
+  tema.dart             → identidade visual: cores claras e escuras, fonte, ícones, animação
+  componentes.dart      → peças reusadas: botão, número que rola, cartão
+  casca.dart            → junta as telas, a barra de baixo e a folha de lançamento
+  tela_inicio.dart      → saldo do mês e lista
+  tela_analise.dart     → categorias e últimos seis meses
+  folha_lancamento.dart → criar e editar, com teclado e calendário próprios
+  graficos.dart         → os três gráficos, desenhados sem biblioteca
 assets/fonts/          → fonte Manrope (licença livre OFL)
 test/
-  widget_test.dart     → testes automáticos
+  transacao_test.dart  → testes das contas
+  app_test.dart        → testes que usam o app como uma pessoa usaria
 docs/
   FIGMA.md             → guia do design
   TRELLO.md            → quadro de tarefas
   EXPLICACAO.md        → conceitos e perguntas prováveis na apresentação
 ```
 
-**Fluxo:** `main.dart` abre a `TelaInicial` → ela lê os dados salvos → o usuário toca em **+** → abre a `TelaAdicionar` → ao salvar, a tela devolve uma `Transacao` → a `TelaInicial` coloca na lista, recalcula o saldo e salva no celular.
+**Fluxo:** `main.dart` abre a `Casca` → a `Carteira` lê os dados salvos → o usuário toca em **+** → a `FolhaLancamento` sobe → ao salvar, ela devolve uma `Transacao` → a `Carteira` guarda, salva no aparelho e avisa as telas, que se redesenham.
 
 ## Como rodar
 
@@ -75,14 +85,13 @@ docs/
 ## Roteiro de apresentação (5 minutos)
 
 1. **Problema** (Pessoa 3): por que controlar gastos, para quem é o app.
-2. **Design** (Pessoa 1): mostrar as 2 telas no Figma e as escolhas de cor.
-3. **Demonstração** (Pessoa 2): lançar um salário, lançar um almoço, ver o saldo mudar, apagar e desfazer, fechar e abrir o app (os dados continuam lá).
-4. **Código** (Pessoa 2): abrir `transacao.dart` (modelo) e `tela_inicial.dart` (estado + `setState`).
+2. **Design** (Pessoa 1): mostrar as telas no Figma e as escolhas de cor.
+3. **Demonstração** (Pessoa 2): tocar em "Ver com exemplos", lançar um almoço, ver o saldo mudar, editar, apagar e desfazer, abrir a Análise, fechar e abrir o app (os dados continuam lá).
+4. **Código** (Pessoa 2): abrir `transacao.dart` (modelo) e `carteira.dart` (estado + `notifyListeners`).
 5. **Organização** (Pessoa 3): mostrar o Trello e como as tarefas foram divididas.
 
 ## Limitações conhecidas (melhorias futuras)
 
-- Não filtra por mês: soma tudo desde o primeiro lançamento.
-- Não dá para editar um lançamento, só apagar e criar de novo.
-- A data é sempre a do momento em que você salvou.
-- Os dados ficam só naquele celular (sem conta ou nuvem).
+- Os dados ficam só naquele aparelho (sem conta ou nuvem).
+- As categorias são fixas: ainda não dá para criar a sua.
+- Não tem lançamento que se repete todo mês nem meta de gastos.

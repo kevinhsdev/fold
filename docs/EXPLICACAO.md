@@ -8,11 +8,11 @@ Cada linha do código já tem um comentário explicando o que faz. Este arquivo 
 
 **2. StatelessWidget × StatefulWidget.**
 - *Stateless* (sem estado): depois de desenhado, não muda. Ex.: `MeuApp` em `main.dart`.
-- *Stateful* (com estado): guarda dados que mudam e se redesenha. Ex.: `TelaInicial`, que guarda a lista `_transacoes`.
+- *Stateful* (com estado): guarda dados que mudam e se redesenha. Ex.: `Casca`, que guarda o mês e a aba escolhidos.
 
-**3. `setState`.** É como avisamos o Flutter: "mudei os dados, desenhe a tela de novo". Sem `setState`, a lista mudaria na memória mas a tela continuaria mostrando a versão antiga.
+**3. `setState`.** É como avisamos o Flutter: "mudei os dados, desenhe a tela de novo". Sem ele, o dado mudaria na memória mas a tela continuaria mostrando a versão antiga. A lista de lançamentos usa a mesma ideia com outro nome: a `Carteira` é um `ChangeNotifier`, e o `notifyListeners()` avisa as duas telas de uma vez.
 
-**4. `build()`.** É a função que descreve a tela. O Flutter chama ela de novo a cada `setState`. É por isso que o saldo é recalculado dentro do `build`: sempre bate com a lista.
+**4. `build()`.** É a função que descreve a tela. O Flutter chama ela de novo a cada mudança. É por isso que o saldo é recalculado dentro do `build`: sempre bate com a lista.
 
 **5. Classe e modelo (`Transacao`).** A classe é o "molde" de um lançamento. Separar o modelo (`transacao.dart`) das telas deixa o código organizado e permite testar as contas sem abrir nenhuma tela.
 
@@ -20,29 +20,25 @@ Cada linha do código já tem um comentário explicando o que faz. Este arquivo 
 
 **7. JSON.** O `shared_preferences` só guarda tipos simples (texto, número). Então transformamos: `Transacao` → mapa (`paraMapa`) → texto JSON (`jsonEncode`) → salva. Na volta, fazemos o caminho inverso (`jsonDecode` → `Transacao.deMapa`).
 
-**8. Navegação (`Navigator`).** As telas funcionam como uma pilha: `push` coloca a tela do formulário em cima, e `pop` tira ela e devolve um valor (a nova transação) para quem abriu.
+**8. Navegação (`Navigator`).** As telas funcionam como uma pilha: abrir a folha de lançamento coloca ela em cima, e `pop` tira ela e devolve um resultado (`Guardar` ou `Apagar`) para quem abriu.
 
 ## Detalhes de design que entraram no código
 
-**Tema centralizado (`tema.dart`).** Todas as cores, a fonte e o formato dos botões/campos ficam num arquivo só. As telas só usam `Cores.tinta`, `Cores.entrada` etc. Se o designer mudar uma cor no Figma, mudamos **uma linha** e o app inteiro acompanha.
+**Tema centralizado (`tema.dart`).** As cores claras e escuras ficam num arquivo só. As telas pedem `Cores.de(context).tinta`, por exemplo, e recebem a cor do tema em uso.
 
 | Detalhe | Onde | Por quê |
 |---|---|---|
-| Fonte própria (Manrope) em vez da padrão | `pubspec.yaml` (fonts) + `fontFamily` em `tema.dart` | A fonte padrão deixa o app com cara de "genérico"; uma fonte escolhida dá identidade |
-| Saldo grande sem caixa, "R$" menor e cinza | `_saldo` com `Text.rich` | O número é o protagonista; `Text.rich` permite estilos diferentes no mesmo texto |
-| Ícone por categoria | `iconesDasCategorias` (um `Map`) em `tema.dart` | Reconhecer o lançamento de relance, sem ler |
-| Gasto em preto, entrada em verde | `_itemDaLista` | Vermelho em todo almoço parece bronca; a cor fica para o que importa |
-| Formulário abre de baixo para cima com "✕" | `fullscreenDialog: true` | Padrão do iPhone para "criar algo": deixa claro que é uma tarefa rápida |
-| Valor gigante com teclado já aberto | `autofocus: true` no campo de valor | O valor é o que mais importa; menos um toque para o usuário |
-| Chips de categoria | `ChoiceChip` dentro de `Wrap` | Todas as opções visíveis, escolha com um toque |
-| Vibraçãozinha ao salvar/apagar | `HapticFeedback` | Confirmação física, como nos apps do iPhone (só no celular) |
-| Milhar com ponto ("1.450,00") | `formatarDinheiro` em `transacao.dart` | Padrão brasileiro; o laço `for` põe um ponto a cada 3 dígitos |
-| Saldo anima do valor antigo ao novo (250 ms) | `TweenAnimationBuilder` em `tela_inicial.dart` | O usuário percebe que o saldo mudou. Curto para não parecer lento |
-| Curva `easeOutCubic` | mesmo lugar | Começa rápido e desacelera: a resposta parece imediata |
-| Animação desligada se o celular pede | `MediaQuery.disableAnimationsOf` | Acessibilidade: algumas pessoas passam mal com movimento |
-| Algarismos de largura fixa | `FontFeature.tabularFigures()` | O número não "treme" ao animar e os valores ficam alinhados |
-| "Desfazer" ao apagar | `SnackBar` em `_remover` | É fácil arrastar sem querer; ninguém deve perder dados por isso |
-| Seta ↑/↓ além da cor | `_itemDaLista` | Daltônicos podem não diferenciar verde de vermelho |
+| Fonte própria (Manrope) | `pubspec.yaml` + `tema.dart` | Dá identidade ao app |
+| Saldo grande, "R$" menor | `_Destaque` em `tela_inicio.dart` | O número é o protagonista |
+| Algarismos que rolam | `NumeroRolante` em `componentes.dart` | O usuário percebe que o valor mudou e para que lado |
+| Algarismos de largura fixa | `algarismosFixos` em `tema.dart` | O número não "treme" e os valores ficam alinhados |
+| Gasto em preto, entrada em verde | `_Item` em `tela_inicio.dart` | Vermelho em todo almoço parece bronca |
+| Teclado próprio, em centavos | `_Teclado` em `folha_lancamento.dart` | Mesmo jeito do Pix: não existe vírgula no lugar errado |
+| O app recua quando a folha sobe | `casca.dart` | Mostra que a tela continua ali atrás; os dois andam juntos até no arraste |
+| Botão encolhe ao toque | `Toque` em `componentes.dart` | A resposta aparece no instante em que o dedo encosta |
+| Animação desligada se o aparelho pede | `duracao` em `tema.dart` | Algumas pessoas passam mal com movimento |
+| "Desfazer" ao apagar | `casca.dart` | É fácil arrastar sem querer |
+| Seta além da cor | `_Total` em `tela_inicio.dart` | Daltônicos podem não diferenciar verde de vermelho |
 
 ## Perguntas prováveis e respostas
 
@@ -54,12 +50,14 @@ Cada linha do código já tem um comentário explicando o que faz. Este arquivo 
 
 **Por que o saldo não é guardado numa variável?** Porque ele é calculado a partir da lista. Se guardássemos, ele poderia ficar diferente da lista (ex.: apagou um item e esqueceu de atualizar o saldo). Calculando sempre, isso nunca acontece.
 
-**O que acontece se o usuário digitar "abc" no valor?** O `_validarValor` usa `double.tryParse`, que devolve `null` quando o texto não é número. Aí o campo mostra "Digite um valor maior que zero" e não salva.
+**Por que o valor é guardado em centavos, e não em reais com vírgula?** Porque o computador não guarda 0,10 exato em `double` (0.1 + 0.2 dá 0.30000000000000004). Com centavos em `int`, a conta sempre fecha.
 
-**E se digitar "12,50" com vírgula?** O código troca a vírgula por ponto (`replaceAll(',', '.')`) antes de converter, porque o Dart só entende ponto.
+**O que mudou no campo de valor?** Na versão 1 a pessoa digitava texto, e "1.500" virava R$ 1,50. Agora só existem os números do teclado do app, que entram pelos centavos.
+
+**E quem já tinha lançamentos salvos na versão 1?** O `Transacao.deMapa` reconhece o formato antigo e converte. Se os dados estiverem ilegíveis, o app guarda uma cópia em vez de apagar.
 
 **Por que `_` no nome de algumas coisas?** No Dart, `_` deixa a variável, função ou classe privada: só pode ser usada dentro daquele arquivo.
 
-**Como vocês testaram?** Com testes automáticos (`flutter test`): soma de entradas e gastos, salvar e carregar sem perder dados, formatação do dinheiro, e um teste que abre o app e confere se o saldo começa em R$ 0,00.
+**Como vocês testaram?** Com testes automáticos (`flutter test`): contas, datas, formatação e leitura dos dados antigos, e testes que abrem o app para lançar, editar, trocar a data, apagar e desfazer, em três tamanhos de tela e nos dois temas.
 
-**O que vocês melhorariam?** Filtro por mês, editar lançamento, escolher a data, gráfico por categoria.
+**O que vocês melhorariam?** Categorias próprias, lançamentos que se repetem todo mês e metas de gasto.

@@ -1,84 +1,123 @@
 // =====================================================================
-// tema.dart — A "IDENTIDADE VISUAL" do app em um lugar só.
-// Cores, fonte, formato dos botões e dos campos. Se quiser mudar a cara
-// do app inteiro, é aqui. As telas só USAM o que está definido aqui.
+// tema.dart: a IDENTIDADE VISUAL em um lugar só.
+// Cores (claro e escuro), fonte, curvas de animação e ícones.
 // =====================================================================
 
-import 'package:material_ui/material_ui.dart'; // widgets e classes visuais
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-// Paleta de cores. "abstract final class" = só serve para agrupar
-// constantes; ninguém cria um objeto "Cores".
-abstract final class Cores {
-  static const fundo = Color(0xFFF6F4EF); // off-white quente (fundo das telas)
-  static const superficie = Color(0xFFFFFFFF); // branco (lista e campos)
-  static const tinta = Color(0xFF17191C); // quase preto (texto principal e botão)
-  static const tintaSuave = Color(0xFF6B6F76); // cinza (textos secundários)
-  static const linha = Color(0xFFE7E3DA); // divisória fininha entre itens
-  static const entrada = Color(0xFF1E7A52); // verde (dinheiro entrando)
-  static const gasto = Color(0xFFB93A2B); // vermelho (dinheiro saindo, apagar)
+class Cores {
+  final Color fundo;
+  final Color brilho; // a luz verde do topo da tela
+  final Color superficie; // cartões
+  final Color relevo; // botões e campos em cima dos cartões
+  final Color tinta; // texto principal
+  final Color tintaSuave; // texto de apoio
+  final Color linha;
+  final Color entrada;
+  final Color gasto;
+
+  const Cores({
+    required this.fundo,
+    required this.brilho,
+    required this.superficie,
+    required this.relevo,
+    required this.tinta,
+    required this.tintaSuave,
+    required this.linha,
+    required this.entrada,
+    required this.gasto,
+  });
+
+  static const claro = Cores(
+    fundo: Color(0xFFF4F3EF),
+    brilho: Color(0xFFB9E3CB),
+    superficie: Color(0xFFFFFFFF),
+    relevo: Color(0xFFF0EFEA),
+    tinta: Color(0xFF111412),
+    tintaSuave: Color(0xFF5C645F),
+    linha: Color(0xFFE9E7E0),
+    entrada: Color(0xFF0F7046),
+    gasto: Color(0xFFB93A2B),
+  );
+
+  static const escuro = Cores(
+    fundo: Color(0xFF090B0A),
+    brilho: Color(0xFF0E6B48),
+    superficie: Color(0xFF141816),
+    relevo: Color(0xFF202622),
+    tinta: Color(0xFFF5F7F5),
+    tintaSuave: Color(0xFF9CA6A0),
+    linha: Color(0xFF222925),
+    entrada: Color(0xFF5DD79B),
+    gasto: Color(0xFFFF8674),
+  );
+
+  static Cores de(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark ? escuro : claro;
 }
 
-// Um ícone para cada categoria. Map = dicionário: chave -> valor.
-const Map<String, IconData> iconesDasCategorias = {
-  'Alimentação': Icons.restaurant_rounded, // garfo e faca
-  'Transporte': Icons.directions_bus_rounded, // ônibus
-  'Moradia': Icons.home_rounded, // casa
-  'Saúde': Icons.favorite_rounded, // coração
-  'Lazer': Icons.sports_esports_rounded, // controle de videogame
-  'Estudos': Icons.school_rounded, // chapéu de formatura
-  'Salário': Icons.payments_rounded, // notas de dinheiro
-  'Outros': Icons.category_rounded, // formas genéricas
+// Cada categoria tem ícone e cor: dá para reconhecer sem ler.
+const Map<String, (IconData, Color)> _categorias = {
+  'Alimentação': (Icons.restaurant_rounded, Color(0xFFF28A3C)),
+  'Transporte': (Icons.directions_bus_rounded, Color(0xFF3E8EF0)),
+  'Moradia': (Icons.home_rounded, Color(0xFF8C6CF0)),
+  'Saúde': (Icons.favorite_rounded, Color(0xFFE9557A)),
+  'Lazer': (Icons.confirmation_number_rounded, Color(0xFFE2B01F)),
+  'Estudos': (Icons.school_rounded, Color(0xFF17A9A3)),
+  'Salário': (Icons.payments_rounded, Color(0xFF24A66B)),
+  'Freela': (Icons.bolt_rounded, Color(0xFF24A66B)),
+  'Presente': (Icons.redeem_rounded, Color(0xFF24A66B)),
 };
+const _semCategoria = (Icons.category_rounded, Color(0xFF87918B));
 
-// Monta o tema (aparência padrão) que o MaterialApp usa em todas as telas.
-ThemeData criarTema() {
-  // Bordas arredondadas usadas nos campos de texto.
-  final bordaCampo = OutlineInputBorder(
-    borderRadius: BorderRadius.circular(16), // cantos arredondados de 16
-    borderSide: BorderSide.none, // sem linha em volta (o fundo branco já destaca)
-  );
+IconData iconeDe(String categoria) =>
+    (_categorias[categoria] ?? _semCategoria).$1;
+Color corDe(String categoria) => (_categorias[categoria] ?? _semCategoria).$2;
 
+// Curvas: começam rápido e pousam devagar, a resposta parece imediata.
+const curvaSaida = Cubic(0.23, 1, 0.32, 1);
+const curvaFolha = Cubic(0.32, 0.72, 0, 1);
+
+// Duração zero para quem desligou as animações no aparelho.
+Duration duracao(BuildContext context, int ms) =>
+    MediaQuery.disableAnimationsOf(context)
+    ? Duration.zero
+    : Duration(milliseconds: ms);
+
+const algarismosFixos = [FontFeature.tabularFigures()];
+
+ThemeData criarTema(Brightness brilho) {
+  final cores = brilho == Brightness.dark ? Cores.escuro : Cores.claro;
   return ThemeData(
-    useMaterial3: true, // visual mais novo do Material Design
-    fontFamily: 'Manrope', // nossa fonte (arquivos em assets/fonts)
-    scaffoldBackgroundColor: Cores.fundo, // fundo de todas as telas
-    colorScheme: ColorScheme.fromSeed(seedColor: Cores.entrada).copyWith(
-      primary: Cores.tinta, // cor principal = quase preto (botões, seleção)
-      onPrimary: Cores.superficie, // texto em cima da cor principal = branco
-      surface: Cores.fundo, // cor das superfícies padrão
-      error: Cores.gasto, // cor das mensagens de erro
-    ),
-    // Barra do topo: mesma cor do fundo, sem sombra, título centralizado.
-    appBarTheme: const AppBarThemeData(
-      backgroundColor: Cores.fundo,
-      foregroundColor: Cores.tinta, // cor do texto e dos ícones da barra
-      elevation: 0, // sem sombra
-      scrolledUnderElevation: 0, // continua sem sombra ao rolar
-      centerTitle: true,
-      titleTextStyle: TextStyle(fontFamily: 'Manrope', fontSize: 17, fontWeight: FontWeight.w700, color: Cores.tinta),
-    ),
-    // Campos de texto: fundo branco, sem borda, cantos arredondados.
-    inputDecorationTheme: InputDecorationThemeData(
-      filled: true, // pinta o fundo do campo
-      fillColor: Cores.superficie, // de branco
-      border: bordaCampo, // borda normal
-      enabledBorder: bordaCampo, // borda quando não está selecionado
-      focusedBorder: bordaCampo.copyWith(borderSide: const BorderSide(color: Cores.tinta, width: 1.5)), // selecionado: contorno escuro
-      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18), // espaço interno
-    ),
-    // Botão principal: alto (56), bem arredondado, texto em negrito.
-    filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(
-        minimumSize: const Size.fromHeight(56), // altura 56 e largura total
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        textStyle: const TextStyle(fontFamily: 'Manrope', fontSize: 16, fontWeight: FontWeight.w700),
-      ),
-    ),
-    // Aviso do rodapé (SnackBar): flutuante, escuro e arredondado.
-    snackBarTheme: SnackBarThemeData(
-      behavior: SnackBarBehavior.floating, // flutua acima do conteúdo
-      backgroundColor: Cores.tinta,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    brightness: brilho,
+    fontFamily: 'Manrope',
+    scaffoldBackgroundColor: cores.fundo,
+    splashFactory: NoSplash.splashFactory, // o retorno do toque é a escala
+    colorScheme: ColorScheme.fromSeed(
+      seedColor: Cores.claro.entrada,
+      brightness: brilho,
+    ).copyWith(primary: cores.tinta, surface: cores.fundo, error: cores.gasto),
+    textSelectionTheme: TextSelectionThemeData(
+      cursorColor: cores.tinta,
+      selectionColor: cores.entrada.withValues(alpha: 0.3),
+      selectionHandleColor: cores.entrada,
     ),
   );
+}
+
+// Tema escolhido: segue o aparelho até a pessoa tocar no botão.
+final modoDoTema = ValueNotifier(ThemeMode.system);
+
+Future<void> carregarTema() async {
+  final escuro = (await SharedPreferences.getInstance()).getBool('escuro');
+  if (escuro != null) {
+    modoDoTema.value = escuro ? ThemeMode.dark : ThemeMode.light;
+  }
+}
+
+Future<void> trocarTema(BuildContext context) async {
+  final escuro = Theme.of(context).brightness != Brightness.dark;
+  modoDoTema.value = escuro ? ThemeMode.dark : ThemeMode.light;
+  await (await SharedPreferences.getInstance()).setBool('escuro', escuro);
 }

@@ -1,5 +1,7 @@
 # Figma do Fold (Pessoa 1)
 
+> Este guia é da **versão 1** do app, a que foi desenhada no Figma. A versão 2 mudou o visual (tema claro e escuro, análise, novo teclado) e as cores atuais estão em `lib/tema.dart`.
+
 Aqui fica o design do app. As telas prontas estão na pasta [`docs/figma/`](figma/) em arquivos `.svg`, que o Figma abre direto e deixa tudo editavel (textos, cores, ícones).
 
 | Arquivo | O que é |
