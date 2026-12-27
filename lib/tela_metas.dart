@@ -8,6 +8,7 @@ import 'componentes.dart';
 import 'planejamento.dart';
 import 'tema.dart';
 import 'transacao.dart';
+import 'tutorial.dart' show Marco;
 
 class TelaMetas extends StatelessWidget {
   final List<Meta> metas;
@@ -36,34 +37,37 @@ class TelaMetas extends StatelessWidget {
           const TituloDaTela('Metas'),
           const SizedBox(height: 20),
         ],
-        Cartao(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Guardado', style: letra(context, 14, suave: true)),
-              const SizedBox(height: 2),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: NumeroRolante(
-                  formatarDinheiro(guardado),
-                  estilo: letra(context, 32, peso: 800),
+        Marco(
+          'metas',
+          child: Cartao(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Guardado', style: letra(context, 14, suave: true)),
+                const SizedBox(height: 2),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: NumeroRolante(
+                    formatarDinheiro(guardado),
+                    estilo: letra(context, 32, peso: 800),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                metas.isEmpty
-                    ? 'Uma viagem, um curso, uma reserva: diga quanto custa e até quando, e o Fold calcula quanto guardar por mês.'
-                    : porMes > 0
-                    ? 'Guardando ${formatarDinheiro(porMes)} por mês, você chega em todas no prazo.'
-                    : 'O valor guardado aqui não sai do seu saldo.',
-                style: letra(
-                  context,
-                  14,
-                  peso: 500,
-                  suave: true,
-                ).copyWith(height: 1.45),
-              ),
-            ],
+                const SizedBox(height: 8),
+                Text(
+                  metas.isEmpty
+                      ? 'Uma viagem, um curso, uma reserva: diga quanto custa e até quando, e o Fold calcula quanto guardar por mês.'
+                      : porMes > 0
+                      ? 'Guardando ${formatarDinheiro(porMes)} por mês, você chega em todas no prazo.'
+                      : 'O valor guardado aqui não sai do seu saldo.',
+                  style: letra(
+                    context,
+                    14,
+                    peso: 500,
+                    suave: true,
+                  ).copyWith(height: 1.45),
+                ),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 12),

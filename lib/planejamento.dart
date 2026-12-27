@@ -561,6 +561,18 @@ class Panorama {
         faturas().where((f) => f.paga).fold(0, (s, f) => s + f.total);
   }
 
+  // O que entrou e saiu do bolso no mês. Compra no cartão pesa no mês em que a
+  // fatura vence, e estorno diminui a fatura: não é dinheiro que entrou.
+  ({int entrou, int saiu}) movimento(DateTime mes) {
+    final fora = doMes(lista.where((t) => !_noCartao(t)), mes);
+    return (
+      entrou: somar(fora, entrada: true),
+      saiu:
+          somar(fora, entrada: false) +
+          faturas().where((f) => f.mes == mes).fold(0, (s, f) => s + f.total),
+    );
+  }
+
   // Mês a mês, do atual em diante, supondo que tudo seja pago em dia.
   List<MesPrevisto> previsao(int meses) {
     final atual = mesDe(hoje);

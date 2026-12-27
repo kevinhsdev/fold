@@ -1,5 +1,5 @@
 // =====================================================================
-// casca.dart: segura as quatro telas (Início, Contas, Análise e Metas), a
+// casca.dart: segura as cinco telas (Início, Cartões, Contas, Análise e Metas), a
 // barra de baixo, as folhas que sobem e os avisos.
 // =====================================================================
 
@@ -17,6 +17,7 @@ import 'conta.dart';
 import 'descobertas.dart';
 import 'extrato.dart' show adivinharCategoria, adivinharTrabalho;
 import 'fala.dart';
+import 'esqueleto.dart';
 import 'folha_assinatura.dart';
 import 'folha_cartao.dart';
 import 'folha_chegadas.dart';
@@ -31,12 +32,16 @@ import 'folha_meta.dart';
 import 'folha_simulador.dart';
 import 'folha_trabalho.dart';
 import 'planejamento.dart';
+import 'plano.dart';
+import 'primeiro_acesso.dart';
 import 'tela_analise.dart';
+import 'tela_cartoes.dart';
 import 'tela_contas.dart';
 import 'tela_inicio.dart';
 import 'tela_metas.dart';
 import 'tema.dart';
 import 'transacao.dart';
+import 'tutorial.dart';
 
 class Casca extends StatefulWidget {
   final String api;
@@ -54,18 +59,17 @@ class Casca extends StatefulWidget {
 }
 
 class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
-  final _carteira = Carteira();
+  final _minha = Carteira();
+  Carteira? _demo; // no tutorial, as telas mostram esta no lugar
+  OverlayEntry? _tutorial;
+  Carteira get _carteira => _demo ?? _minha;
   final _avisos = Avisos();
-  late final _conta = Conta(
-    _carteira,
-    api: widget.api,
-    cliente: widget.cliente,
-  );
+  late final _conta = Conta(_minha, api: widget.api, cliente: widget.cliente);
   // Voltou para o app: busca o que mudou nos outros aparelhos.
   // E, se virou o dia, lança o que é automático.
   late final _vida = AppLifecycleListener(
     onResume: () {
-      if (!_conta.conectada) _carteira.lancarAutomaticas(DateTime.now());
+      if (!_conta.conectada) _minha.lancarAutomaticas(DateTime.now());
       setState(() {});
       _conta.sincronizar();
       _avisos.buscar().then((_) => _lancarChegadas());
@@ -80,6 +84,8 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
     ..reverseDuration = const Duration(milliseconds: 280);
   DateTime _mes = mesDe(DateTime.now());
   int _aba = 0;
+  String? _cartao; // o da frente da pilha
+  DateTime? _mesDaFatura;
   int? _recemCriado;
   List<Transacao> _apagados = [];
 
@@ -87,13 +93,13 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
   void initState() {
     super.initState();
     _vida;
-    _carteira.carregar().then((_) async {
+    _minha.carregar().then((_) async {
       _conta.carregar();
       await _avisos.carregar();
       _lancarChegadas();
       _abrirAtalho();
     });
-    _carteira.addListener(_mostrarFora);
+    _minha.addListener(_mostrarFora);
   }
 
   @override
@@ -102,8 +108,49 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
     _vida.dispose();
     _conta.dispose();
     _avisos.dispose();
-    _carteira.dispose();
+    _tutorial?.remove();
+    _demo?.dispose();
+    _minha.dispose();
     super.dispose();
+  }
+
+  // --------------------------- TUTORIAL -------------------------------
+
+  void _mostrarTutorial() {
+    if (_demo != null) return;
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    setState(() {
+      _demo = Carteira.demonstracao(DateTime.now());
+      _recemCriado = null;
+      _mes = mesDe(DateTime.now());
+    });
+    final passos = passosDoFold(lancou: () => _recemCriado != null);
+    // Fica acima das folhas, para também explicar dentro delas.
+    Overlay.of(context).insert(
+      _tutorial = OverlayEntry(
+        builder: (_) => Tutorial(
+          passos,
+          aoMudarAba: (i) => setState(() => _aba = i),
+          aoTerminar: _fecharTutorial,
+        ),
+      ),
+    );
+  }
+
+  void _fecharTutorial() {
+    if (_demo == null) return;
+    _tutorial?.remove();
+    _tutorial = null;
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    setState(() {
+      _demo = null;
+      _aba = 0;
+      _recemCriado = null;
+      _mes = mesDe(DateTime.now());
+    });
+    _minha.reassumir();
+    _lancarChegadas();
   }
 
   Future<T?> _subir<T>(Widget folha) async {
@@ -135,9 +182,9 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
 
   // O widget do Z Flip repete o número grande do Início.
   void _mostrarFora() {
-    if (!Aparelho.disponivel || !_carteira.pronta) return;
+    if (!Aparelho.disponivel || !_minha.pronta) return;
     final hoje = DateTime.now();
-    final livre = _carteira.simulador(hoje).livre;
+    final livre = _minha.simulador(hoje).livre;
     Aparelho.mostrar(
       valor: formatarDinheiro(max(0, livre.hoje)),
       detalhe: livre.hoje > 0
@@ -151,6 +198,7 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
   Future<void> _abrirAtalho() async {
     final atalho = await Aparelho.atalho();
     if (atalho == null || !mounted) return;
+    _fecharTutorial(); // o que vem do atalho é de verdade
     Navigator.of(context).popUntil((r) => r.isFirst);
     switch (atalho) {
       case 'falar':
@@ -288,7 +336,7 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
             : '$categoria está perto do limite',
         // No computador a análise já está ao lado.
         MediaQuery.sizeOf(context).width >= 960 ? 'Ok' : 'Ver',
-        () => setState(() => _aba = 2),
+        () => setState(() => _aba = 3),
       ),
     );
   }
@@ -354,17 +402,20 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
         : FolhaFixa(_carteira, editar: f),
   );
 
-  Future<void> _abrirCartao(CartaoDeCredito cartao, DateTime mes) async {
-    final depois = await _subir<VoidCallback>(
-      FolhaFatura(
-        _carteira,
-        cartao: cartao,
-        mes: mes,
-        aoEditar: _abrirFolha,
-        aoEditarCartao: (c) => _subir<void>(FolhaCartao(_carteira, editar: c)),
-      ),
-    );
-    depois?.call();
+  void _abrirCartao(CartaoDeCredito cartao, DateTime mes) => setState(() {
+    _aba = 1;
+    _cartao = cartao.codigo;
+    _mesDaFatura = mes;
+  });
+
+  // O cartão novo já aparece na frente da pilha.
+  Future<void> _criarCartao() async {
+    final antes = {for (final c in _carteira.cartoes) c.codigo};
+    await _subir<void>(FolhaCartao(_carteira));
+    final novo = _carteira.cartoes
+        .where((c) => !antes.contains(c.codigo))
+        .firstOrNull;
+    if (mounted && novo != null) setState(() => _cartao = novo.codigo);
   }
 
   Future<void> _abrirMeta(Meta meta) async {
@@ -382,7 +433,7 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
 
   // Com "Lançar sem perguntar", o que não deixa dúvida entra direto.
   void _lancarChegadas() {
-    if (!mounted || !_avisos.sozinho) return;
+    if (!mounted || _demo != null || !_avisos.sozinho) return;
     final certas = conferirChegadas(
       _avisos.chegadas,
       _carteira.tudo(DateTime.now()),
@@ -438,7 +489,7 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
   );
 
   Future<void> _importar() async {
-    final pronta = await _subir<Importacao>(
+    final pronta = await _subir<Object>(
       FolhaImportar(
         _carteira,
         escolher: widget.escolherArquivo,
@@ -447,7 +498,15 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
     );
     if (pronta == null || !mounted) return;
     HapticFeedback.mediumImpact();
-    final (:transacoes, :cartao) = pronta;
+    if (pronta is Plano) {
+      final desfazer = _carteira.aplicarPlano(pronta, DateTime.now());
+      setState(() => _mes = mesDe(DateTime.now()));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(_aviso('Planilha no Fold', 'Desfazer', desfazer));
+      return;
+    }
+    final (:transacoes, :cartao) = pronta as Importacao;
     _carteira.guardarTodos(transacoes);
     final ultimo = mesDe(
       transacoes.map((t) => t.data).reduce((a, b) => a.isAfter(b) ? a : b),
@@ -563,7 +622,12 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
     final conteudo = ListenableBuilder(
       listenable: Listenable.merge([_carteira, _conta, _avisos]),
       builder: (context, _) {
-        if (!_carteira.pronta) return const SizedBox.expand();
+        // Entrou na conta num aparelho vazio: os dados ainda estão vindo.
+        final vindo =
+            _conta.estado == EstadoDaConta.enviando &&
+            _carteira.todas.isEmpty &&
+            _carteira.cartoes.isEmpty;
+        if (!_carteira.pronta || vindo) return const EsqueletoDoInicio();
         final hoje = DateTime.now();
         if (deFora) {
           return ResumoDeFora(
@@ -586,6 +650,7 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
           aoEditar: _abrirFolha,
           aoApagar: _apagar,
           aoVerExemplos: _verExemplos,
+          aoVerTutorial: _mostrarTutorial,
           aoImportar: _importar,
           aoSimular: _simular,
           aoExplicar: () => _subir<void>(FolhaLivre(_carteira)),
@@ -606,14 +671,26 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
           aoAbrirCartao: _abrirCartao,
           aoAbrirAssinatura: _abrirAssinatura,
           aoVerAnalise: () => setState(() {
-            _aba = 2;
+            _aba = 3;
             _mes = mesDe(hoje);
           }),
           aoVerContas: () => setState(() {
-            _aba = 1;
+            _aba = 2;
             _mes = mesDe(hoje);
           }),
           adiante: larga ? 12 : 0,
+        );
+        final cartoes = TelaCartoes(
+          carteira: _carteira,
+          aberto: _cartao,
+          mes: _mesDaFatura,
+          hoje: hoje,
+          comTitulo: !larga,
+          aoVer: _abrirCartao,
+          aoCriar: _criarCartao,
+          aoEditarCartao: (c) =>
+              _subir<void>(FolhaCartao(_carteira, editar: c)),
+          aoEditar: _abrirFolha,
         );
         final contas = TelaContas(
           carteira: _carteira,
@@ -631,8 +708,6 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
           aoEditar: _abrirFolha,
           aoAbrirConsumo: (contas) => _subir<void>(FolhaConsumo(contas)),
           aoSepararTrabalho: () => _subir<void>(FolhaTrabalho(_carteira)),
-          aoCriarCartao: () => _subir<void>(FolhaCartao(_carteira)),
-          aoAbrirCartao: _abrirCartao,
           aoAbrirDivida: (nome) =>
               _subir<void>(FolhaDivida(_carteira, nome: nome, ate: _mes)),
           aoAbrirAssinatura: _abrirAssinatura,
@@ -655,20 +730,25 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
         );
         // No computador o Início fica sempre à vista e as outras se revezam.
         if (larga) {
-          final outra = max(0, _aba - 1);
+          final outra = _aba == 0 ? 1 : _aba - 1;
           return Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 1040),
               child: Row(
                 children: [
-                  Expanded(child: inicio),
+                  Expanded(child: Marco('tela-0', child: inicio)),
                   Expanded(
                     child: Column(
                       children: [
                         Padding(
                           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                           child: Alternador(
-                            opcoes: const ['Contas', 'Análise', 'Metas'],
+                            opcoes: const [
+                              'Cartões',
+                              'Contas',
+                              'Análise',
+                              'Metas',
+                            ],
                             atual: outra,
                             aoMudar: (i) => setState(() => _aba = i + 1),
                           ),
@@ -676,7 +756,15 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
                         Expanded(
                           child: IndexedStack(
                             index: outra,
-                            children: [contas, analise, metas],
+                            children: [
+                              for (final (i, tela) in [
+                                cartoes,
+                                contas,
+                                analise,
+                                metas,
+                              ].indexed)
+                                Marco('tela-${i + 1}', child: tela),
+                            ],
                           ),
                         ),
                       ],
@@ -692,7 +780,16 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
             constraints: const BoxConstraints(maxWidth: 520),
             child: IndexedStack(
               index: _aba,
-              children: [inicio, contas, analise, metas],
+              children: [
+                for (final (i, tela) in [
+                  inicio,
+                  cartoes,
+                  contas,
+                  analise,
+                  metas,
+                ].indexed)
+                  Marco('tela-$i', child: tela),
+              ],
             ),
           ),
         );
@@ -750,6 +847,23 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
                 ),
               ),
             ),
+          if (!deFora)
+            Positioned.fill(
+              child: ListenableBuilder(
+                listenable: _minha,
+                builder: (context, _) => _minha.novata
+                    ? PrimeiroAcesso(
+                        carteira: _minha,
+                        conta: _conta,
+                        aoImportar: _importar,
+                        aoTerminar: (comTutorial) {
+                          _minha.apresentar();
+                          if (comTutorial) _mostrarTutorial();
+                        },
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ),
         ],
       ),
     );
@@ -777,7 +891,7 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
   }
 }
 
-// Barra flutuante de vidro: duas telas, adicionar, duas telas.
+// Barra flutuante de vidro com as telas e, ao lado, o botão de adicionar.
 class _Barra extends StatelessWidget {
   final int? aba; // null no computador, onde só resta o botão de adicionar
   final ValueChanged<int> aoMudar;
@@ -791,43 +905,46 @@ class _Barra extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cores = Cores.de(context);
-    final adicionar = Toque(
-      aoTocar: aoAdicionar,
-      rotulo: 'Novo lançamento',
-      raio: 28,
-      escala: 0.92,
-      child: Container(
-        height: 56,
-        width: aba == null ? null : 60,
-        padding: EdgeInsets.symmetric(horizontal: aba == null ? 24 : 0),
-        decoration: BoxDecoration(
-          color: cores.tinta,
-          borderRadius: BorderRadius.circular(28),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.add_rounded, color: cores.fundo, size: 28),
-            if (aba == null) ...[
-              const SizedBox(width: 8),
-              Text(
-                'Novo lançamento',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: cores.fundo,
+    final adicionar = Marco(
+      'mais',
+      child: Toque(
+        aoTocar: aoAdicionar,
+        rotulo: 'Novo lançamento',
+        raio: 28,
+        escala: 0.92,
+        child: Container(
+          height: 56,
+          width: aba == null ? null : 56,
+          padding: EdgeInsets.symmetric(horizontal: aba == null ? 24 : 0),
+          decoration: BoxDecoration(
+            color: cores.tinta,
+            borderRadius: BorderRadius.circular(28),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.add_rounded, color: cores.fundo, size: 28),
+              if (aba == null) ...[
+                const SizedBox(width: 8),
+                Text(
+                  'Novo lançamento',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: cores.fundo,
+                  ),
                 ),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
     if (aba == null) return adicionar;
 
     // Em telas estreitas os botões encolhem um pouco para caber.
-    final largura = min(64.0, (MediaQuery.sizeOf(context).width - 106) / 4);
+    final largura = min(64.0, (MediaQuery.sizeOf(context).width - 94) / 5);
     Widget botao(int i, IconData icone, String nome) => Toque(
       aoTocar: () => aoMudar(i),
       rotulo: nome,
@@ -845,18 +962,24 @@ class _Barra extends StatelessWidget {
               color: aba == i ? cores.tinta : cores.tintaSuave,
             ),
             const SizedBox(height: 2),
-            Text(
-              nome,
-              maxLines: 1,
-              softWrap: false,
-              // A barra tem altura fixa: a letra cresce só até caber.
-              textScaler: MediaQuery.textScalerOf(
-                context,
-              ).clamp(maxScaleFactor: 1.2),
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: aba == i ? cores.tinta : cores.tintaSuave,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  nome,
+                  maxLines: 1,
+                  softWrap: false,
+                  // A barra tem altura fixa: a letra cresce só até caber.
+                  textScaler: MediaQuery.textScalerOf(
+                    context,
+                  ).clamp(maxScaleFactor: 1.2),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: aba == i ? cores.tinta : cores.tintaSuave,
+                  ),
+                ),
               ),
             ),
           ],
@@ -864,7 +987,7 @@ class _Barra extends StatelessWidget {
       ),
     );
 
-    return ClipRRect(
+    final telas = ClipRRect(
       borderRadius: BorderRadius.circular(36),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
@@ -879,14 +1002,19 @@ class _Barra extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               botao(0, Icons.home_rounded, 'Início'),
-              botao(1, Icons.receipt_long_rounded, 'Contas'),
-              adicionar,
-              botao(2, Icons.donut_small_rounded, 'Análise'),
-              botao(3, Icons.flag_rounded, 'Metas'),
+              botao(1, Icons.credit_card_rounded, 'Cartões'),
+              botao(2, Icons.receipt_long_rounded, 'Contas'),
+              botao(3, Icons.donut_small_rounded, 'Análise'),
+              botao(4, Icons.flag_rounded, 'Metas'),
             ],
           ),
         ),
       ),
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 8,
+      children: [telas, adicionar],
     );
   }
 }

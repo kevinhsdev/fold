@@ -31,7 +31,9 @@ jobs:
           cache: true
       - run: flutter pub get # baixa as bibliotecas
       - run: flutter test # se algum teste falhar, para aqui e NÃO publica
-      - run: flutter build web --release --base-href /fold/ # o site fica em .../fold/
+      # FOLD_API é o endereço da API (Settings > Variables). Sem ele o app
+      # funciona só no aparelho e o botão de criar conta não aparece.
+      - run: flutter build web --release --base-href /fold/ --dart-define=FOLD_API=${{ vars.FOLD_API }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

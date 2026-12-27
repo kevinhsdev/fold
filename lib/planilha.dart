@@ -17,18 +17,23 @@ typedef Tabela = List<List<String>>;
 // Uma aba com lançamentos dentro.
 typedef Aba = ({String nome, Extrato extrato});
 
-// Lista vazia quando não há nada que dê para entender.
-List<Aba> lerPlanilha(List<int> bytes, DateTime hoje) {
-  final Map<String, Tabela> abas;
+// As abas à vista. Vazio se o arquivo está quebrado, com senha ou é outro.
+Map<String, Tabela> abrirPlanilha(List<int> bytes) {
   try {
-    abas = _ehZip(bytes)
+    return _ehZip(bytes)
         ? _lerXlsx(bytes)
         : {'Planilha': separarCsv(lerTexto(bytes))};
   } catch (_) {
-    return const []; // arquivo quebrado, com senha ou de outro tipo
+    return const {};
   }
+}
+
+// Lista vazia quando não há nada que dê para entender.
+List<Aba> lerPlanilha(List<int> bytes, DateTime hoje) {
   return [
-    for (final MapEntry(key: nome, value: tabela) in abas.entries)
+    for (final MapEntry(key: nome, value: tabela) in abrirPlanilha(
+      bytes,
+    ).entries)
       if (_lerAba(nome, tabela, hoje) case final extrato?)
         (nome: nome, extrato: extrato),
   ];
@@ -42,6 +47,20 @@ final _entrada = RegExp(
   r'\b(entradas?|receitas?|recebi\w*|receber|ganhos?|creditos?|salarios?|rendas?)\b',
 );
 final _soma = RegExp(r'\b(total|totais|subtotal|saldo|soma|acumulado|media)\b');
+// Na tabela por mês, a conta que a própria planilha faz no fim: "RESULTADO",
+// "Sobra (ou falta) no mês". Não é dinheiro que entrou nem que saiu.
+final _resultado = RegExp(
+  r'\b(resultado|resumo|sobras?|sobrou|comprometid\w*)\b',
+);
+
+// "CARTÕES DE CRÉDITO" tem a palavra crédito, mas é gasto.
+final _saida = RegExp(
+  r'\b(saidas?|gastos?|despesas?|contas?|compromissos?|cart(ao|oes))\b(?!.*\breceber\b)',
+);
+bool _ehEntrada(String texto) {
+  final t = simplificar(texto);
+  return _entrada.hasMatch(t) && !_saida.hasMatch(t);
+}
 
 Extrato? _lerAba(String nome, Tabela tabela, DateTime hoje) {
   final conta = 'planilha|$nome';
@@ -52,19 +71,24 @@ Extrato? _lerAba(String nome, Tabela tabela, DateTime hoje) {
   ).hasMatch(simplificar(nome));
 
   var brutas = _lista(tabela);
-  brutas = brutas.isEmpty ? _porMes(tabela, hoje) : brutas;
+  final porMes = brutas.isEmpty;
+  brutas = porMes ? linhasPorMes(tabela, hoje) : brutas;
   brutas = [
     for (final b in brutas)
-      if (b.valor != 0 && !_soma.hasMatch(simplificar(b.descricao))) b,
+      if (b.valor != 0 && (porMes ? !ehConta(b) : !ehTotal(b.descricao))) b,
   ];
   if (brutas.isEmpty) return null;
-  final temSinal = brutas.any((b) => b.valor < 0);
+  // Se a planilha diz o que é entrada e o que é gasto, é isso que vale. Só sem
+  // essa pista o sinal decide: um único número negativo perdido na tabela já
+  // fez cartões e contas virarem "entrada".
+  final temSinal =
+      brutas.any((b) => b.valor < 0) && !brutas.any((b) => b.tipo.isNotEmpty);
   return montarExtrato(
     brutas.map((b) {
       final entrou = temSinal
           ? b.valor > 0
           : b.tipo.isNotEmpty
-          ? _entrada.hasMatch(simplificar(b.tipo))
+          ? ehEntrada(b)
           : abaDeEntradas && !misturada ||
                 _entrada.hasMatch(simplificar(b.descricao));
       return (
@@ -80,7 +104,7 @@ Extrato? _lerAba(String nome, Tabela tabela, DateTime hoje) {
   );
 }
 
-typedef _Linha = ({
+typedef Linha = ({
   DateTime data,
   int valor,
   String descricao,
@@ -88,12 +112,20 @@ typedef _Linha = ({
   String tipo,
 });
 
+bool ehTotal(String nome) => _soma.hasMatch(simplificar(nome));
+bool ehEntrada(Linha l) => _ehEntrada(l.tipo);
+// Uma linha que só faz conta com as outras.
+bool ehConta(Linha l) =>
+    ehTotal(l.descricao) ||
+    _resultado.hasMatch(simplificar(l.descricao)) ||
+    _resultado.hasMatch(simplificar(l.tipo));
+
 String _celula(List<String> linha, int coluna) =>
     coluna >= 0 && coluna < linha.length ? linha[coluna].trim() : '';
 
 // ------------------------- DATA | NOME | VALOR ------------------------
 
-List<_Linha> _lista(Tabela tabela) {
+List<Linha> _lista(Tabela tabela) {
   int coluna(List<String> linha, String nomes) =>
       linha.indexWhere((c) => RegExp('^($nomes)\\b').hasMatch(simplificar(c)));
   const datas = 'data|date|dia|vencimento|quando';
@@ -151,9 +183,10 @@ const _meses = 'jan fev mar abr mai jun jul ago set out nov dez';
       : (mes: _meses.split(' ').indexOf(m[1]!) + 1, ano: ano(m[2]));
 }
 
-List<_Linha> _porMes(Tabela tabela, DateTime hoje) {
+List<Linha> linhasPorMes(Tabela tabela, DateTime hoje) {
   final topo = tabela.indexWhere(
-    (l) => l.where((c) => _lerMes(c) != null).length >= 2,
+    // Meses diferentes: duas datas soltas no mesmo mês não são cabeçalho.
+    (l) => l.map((c) => _lerMes(c)?.mes).nonNulls.toSet().length >= 2,
   );
   if (topo < 0) return const [];
   // Sem ano escrito vale o atual, e janeiro depois de dezembro é o seguinte.
@@ -167,7 +200,10 @@ List<_Linha> _porMes(Tabela tabela, DateTime hoje) {
     colunas[i] = DateTime(ano, lido.mes, 1, 12);
   }
   final primeira = colunas.keys.first;
-  final linhas = <_Linha>[];
+  final cDia = tabela[topo].indexWhere(
+    (c) => RegExp(r'^(dia|vencimento)\b').hasMatch(simplificar(c)),
+  );
+  final linhas = <Linha>[];
   var tipo = ''; // um título como "ENTRADAS" vale para as linhas abaixo dele
   for (final l in tabela.skip(topo + 1)) {
     final nome = l
@@ -183,18 +219,26 @@ List<_Linha> _porMes(Tabela tabela, DateTime hoje) {
         mes: ?lerValor(_celula(l, i)),
     };
     if (valores.isEmpty) {
-      tipo = nome;
+      // Título é a linha que só tem o nome. Com dia ou total, é um item que
+      // ficou em branco.
+      if (l.where((c) => c.trim().isNotEmpty).length == 1) tipo = nome;
       continue;
     }
+    final dia = int.tryParse(_celula(l, cDia)) ?? 1;
     // Porcentagem não é dinheiro.
     if (nome.contains('%')) continue;
     for (final MapEntry(key: mes, value: valor) in valores.entries) {
       linhas.add((
-        data: mes,
+        data: dia < 1 || dia > 31
+            ? mes
+            : diaNoMes(mes, dia).add(const Duration(hours: 12)),
         valor: valor,
         descricao: nome,
         categoria: '',
-        tipo: _entrada.hasMatch(simplificar(nome)) ? nome : tipo,
+        // O título manda; "Salário" só decide sozinho se ele não disser.
+        tipo: _saida.hasMatch(simplificar(tipo)) || !_ehEntrada(nome)
+            ? tipo
+            : nome,
       ));
     }
   }

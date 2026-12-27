@@ -43,17 +43,63 @@
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <!-- Cor de fundo já no carregamento, para não piscar branco. -->
+  <!-- A logo se monta enquanto o app baixa: o mesmo desenho de abertura.dart. -->
   <meta name="color-scheme" content="light dark">
   <style>
-    body { margin: 0; background: #F4F3EF; }
-    @media (prefers-color-scheme: dark) { body { background: #090B0A; } }
+    :root { --fundo: #F4F3EF; }
+    @media (prefers-color-scheme: dark) { :root { --fundo: #090B0A; } }
+    :root[data-tema="claro"] { --fundo: #F4F3EF; }
+    :root[data-tema="escuro"] { --fundo: #090B0A; }
+    body { margin: 0; background: var(--fundo); }
+    #abertura { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center;
+      background: var(--fundo); transition: opacity 220ms ease; }
+    #abertura.saindo { opacity: 0; pointer-events: none; }
+    #abertura svg { width: 112px; height: 112px; border-radius: 27px;
+      animation: respira 1.8s ease-in-out 1.2s infinite; }
+    #abertura svg * { transform-box: fill-box; }
+    #quadro { transform-origin: center; animation: cresce 400ms cubic-bezier(.23,1,.32,1) both; }
+    #corpo { animation: sobe 450ms cubic-bezier(.23,1,.32,1) 150ms both; }
+    #aba { transform-origin: bottom; animation: dobra 350ms cubic-bezier(.23,1,.32,1) 450ms both; }
+    #fecho { transform-origin: center; animation: prende 280ms cubic-bezier(.34,1.56,.64,1) 720ms both; }
+    @keyframes cresce { from { opacity: 0; transform: scale(.8); } }
+    @keyframes sobe { from { opacity: 0; transform: translateY(60px); } }
+    @keyframes dobra { from { transform: scaleY(0); } }
+    @keyframes prende { from { transform: scale(0); } }
+    @keyframes respira { 50% { transform: scale(.96); } }
+    @media (prefers-reduced-motion: reduce) { #abertura svg, #abertura svg * { animation: none; } }
   </style>
+  <script>
+    // Quem escolheu o tema no app não pode ver a outra cor piscar.
+    try {
+      const escuro = localStorage.getItem('flutter.escuro');
+      if (escuro) document.documentElement.dataset.tema = escuro === 'true' ? 'escuro' : 'claro';
+    } catch (_) {}
+  </script>
 
   <title>Fold</title>
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
+  <div id="abertura" role="status" aria-label="Abrindo o Fold">
+    <svg viewBox="0 0 100 100" aria-hidden="true">
+      <rect id="quadro" width="100" height="100" rx="24" fill="#5DD69B"/>
+      <g transform="translate(20 22)">
+        <path id="aba" fill="#0A2A1E" d="M0 10A10 10 0 0 1 10 0H40A10 10 0 0 1 50 10Z"/>
+        <path id="corpo" fill="#0A2A1E" d="M0 15H48A12 12 0 0 1 60 27V44A12 12 0 0 1 48 56H12A12 12 0 0 1 0 44Z"/>
+        <circle id="fecho" cx="46" cy="35.5" r="6" fill="#5DD69B"/>
+      </g>
+    </svg>
+  </div>
+  <script>
+    // Sai quando o app desenha a primeira tela, sem cortar a logo no meio.
+    addEventListener('flutter-first-frame', () => {
+      const abertura = document.getElementById('abertura');
+      setTimeout(() => {
+        abertura.classList.add('saindo');
+        setTimeout(() => abertura.remove(), 260);
+      }, Math.max(0, 1150 - performance.now()));
+    }, { once: true });
+  </script>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader

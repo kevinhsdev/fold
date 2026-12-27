@@ -17,7 +17,13 @@ enum _Painel { teclado, dia, pagamento, duracao }
 class FolhaFixa extends StatefulWidget {
   final Carteira carteira;
   final Fixa? editar;
-  const FolhaFixa(this.carteira, {super.key, this.editar});
+  final bool salario; // no primeiro acesso, já vem como a renda do mês
+  const FolhaFixa(
+    this.carteira, {
+    super.key,
+    this.editar,
+    this.salario = false,
+  });
 
   @override
   State<FolhaFixa> createState() => _FolhaFixaState();
@@ -25,11 +31,14 @@ class FolhaFixa extends StatefulWidget {
 
 class _FolhaFixaState extends State<FolhaFixa> with DigitaValor, PedeNome {
   final _hoje = DateTime.now();
-  late bool _ehEntrada = widget.editar?.ehEntrada ?? false;
-  late String _categoria = widget.editar?.categoria ?? 'Moradia';
+  late bool _ehEntrada = widget.editar?.ehEntrada ?? widget.salario;
+  late String _categoria =
+      widget.editar?.categoria ?? (widget.salario ? 'Salário' : 'Moradia');
   late int _dia = widget.editar?.dia ?? _hoje.day;
   late DateTime _inicio = widget.editar?.inicio ?? mesDe(_hoje);
   late String? _cartao = widget.editar?.cartao;
+  late bool _escolheuCartao = widget.editar != null;
+  bool _faltaCartao = false;
   late bool _automatica = widget.editar?.automatica ?? false;
   late int? _meses = switch (widget.editar?.fim) {
     null => null,
@@ -43,7 +52,7 @@ class _FolhaFixaState extends State<FolhaFixa> with DigitaValor, PedeNome {
   void initState() {
     super.initState();
     centavos = widget.editar?.centavos ?? 0;
-    nome.text = widget.editar?.descricao ?? '';
+    nome.text = widget.editar?.descricao ?? (widget.salario ? 'Salário' : '');
   }
 
   void _alternar(_Painel painel) {
@@ -54,6 +63,16 @@ class _FolhaFixaState extends State<FolhaFixa> with DigitaValor, PedeNome {
   void _salvar() {
     if (centavos == 0) return recusar();
     if (!conferirNome()) return;
+    if (!_ehEntrada && !_escolheuCartao) {
+      return setState(() {
+        _faltaCartao = true;
+        _painel = _Painel.pagamento;
+      });
+    }
+    // O dia já passou: o deste mês está no saldo que a pessoa informou.
+    if (widget.salario && _dia <= _hoje.day) {
+      _inicio = somarMeses(mesDe(_hoje), 1);
+    }
     widget.carteira.guardarFixa(
       Fixa(
         codigo: widget.editar?.codigo,
@@ -159,19 +178,28 @@ class _FolhaFixaState extends State<FolhaFixa> with DigitaValor, PedeNome {
                     aberta: _painel == _Painel.duracao,
                     aoTocar: () => _alternar(_Painel.duracao),
                   ),
-                  if (!_ehEntrada && cartoes.isNotEmpty)
+                  if (!_ehEntrada)
                     Pilula(
-                      cartao == null ? 'Sai da conta' : cartao.nome,
-                      rotulo: 'Pagamento: ${cartao?.nome ?? 'conta'}',
-                      icone: cartao == null
-                          ? Icons.account_balance_rounded
+                      _escolheuCartao
+                          ? cartao?.nome ?? semCartaoCurto
+                          : 'Cartão',
+                      rotulo: _escolheuCartao
+                          ? 'Pagamento: ${cartao?.nome ?? pagoNaHora}'
+                          : 'Cartão',
+                      icone: _escolheuCartao && cartao == null
+                          ? Icons.payments_rounded
                           : Icons.credit_card_rounded,
                       aberta: _painel == _Painel.pagamento,
                       aoTocar: () => _alternar(_Painel.pagamento),
                     ),
                   if (_cartao == null)
                     Pilula(
-                      _automatica ? 'Entra sozinha no dia' : 'Eu confirmo',
+                      switch ((_automatica, _ehEntrada)) {
+                        (true, true) => 'Marcar como recebida sozinha',
+                        (true, false) => 'Marcar como paga sozinha',
+                        (false, true) => 'Eu marco quando receber',
+                        (false, false) => 'Eu marco quando pagar',
+                      },
                       icone: _automatica
                           ? Icons.bolt_rounded
                           : Icons.touch_app_rounded,
@@ -223,8 +251,12 @@ class _FolhaFixaState extends State<FolhaFixa> with DigitaValor, PedeNome {
               _Painel.pagamento => EscolhaDePagamento(
                 cartoes: cartoes,
                 atual: _cartao,
+                escolheu: _escolheuCartao,
+                falta: _faltaCartao,
                 aoEscolher: (c) => setState(() {
                   _cartao = c;
+                  _escolheuCartao = true;
+                  _faltaCartao = false;
                   _painel = _Painel.teclado;
                 }),
               ),
@@ -269,18 +301,55 @@ class EscolhaDePagamento extends StatelessWidget {
   final List<CartaoDeCredito> cartoes;
   final String? atual;
   final ValueChanged<String?> aoEscolher;
+  final String semCartao;
+  final bool escolheu; // false: nada marcado ainda
+  final bool falta; // tentou salvar sem escolher
+  final bool estorno; // entrada em cartão é dinheiro de volta na fatura
   const EscolhaDePagamento({
     super.key,
+    this.semCartao = pagoNaHora,
+    this.escolheu = true,
+    this.falta = false,
+    this.estorno = false,
     required this.cartoes,
     required this.atual,
     required this.aoEscolher,
   });
 
   @override
-  Widget build(BuildContext context) => Grade<String?>(
-    opcoes: [(null, 'Da conta'), for (final c in cartoes) (c.codigo, c.nome)],
-    colunas: 2,
-    atual: atual,
-    aoEscolher: aoEscolher,
+  Widget build(BuildContext context) => Column(
+    spacing: 8,
+    children: [
+      if (falta)
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            'Escolha uma opção para salvar',
+            style: letra(context, 14, cor: Cores.de(context).gasto),
+          ),
+        ),
+      Grade<String?>(
+        opcoes: [(null, semCartao)],
+        colunas: 1,
+        atual: escolheu ? atual : '',
+        aoEscolher: aoEscolher,
+      ),
+      if (cartoes.isEmpty)
+        Text(
+          'Pagou no crédito? Cadastre o cartão em Contas e ele aparece aqui.',
+          textAlign: TextAlign.center,
+          style: letra(context, 14, suave: true).copyWith(height: 1.45),
+        )
+      else
+        Grade<String?>(
+          opcoes: [
+            for (final c in cartoes)
+              (c.codigo, estorno ? 'Estorno no ${c.nome}' : c.nome),
+          ],
+          colunas: 2,
+          atual: atual ?? '',
+          aoEscolher: aoEscolher,
+        ),
+    ],
   );
 }

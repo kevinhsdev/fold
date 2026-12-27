@@ -76,7 +76,7 @@ Extrato montarExtrato(
     linhas.add(
       LinhaDoExtrato(
         codigoDe('$chave|$n'),
-        _limpar(descricao),
+        limparNome(descricao),
         valor.abs(),
         data,
         ehEntrada: valor > 0,
@@ -100,7 +100,7 @@ String codigoDe(String texto) {
 
 // "Transferência enviada pelo Pix - ANA - •••.123.456-•• - BANCO" vira
 // "Transferência enviada pelo Pix - ANA": sem CPF nem número de conta.
-String _limpar(String texto) {
+String limparNome(String texto) {
   final partes = texto.trim().split(RegExp(r'\s+-\s+')).take(2).join(' - ');
   final limpo = partes.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (limpo.isEmpty) return 'Sem descrição';
@@ -339,7 +339,7 @@ const _pistas = {
   'Transporte':
       'uber 99app 99 onibus metro trem gasolina posto combustivel estacionamento pedagio passagem taxi bilhete cptm sptrans ipva oficina',
   'Moradia':
-      'aluguel luz agua internet condominio gas energia enel sabesp iptu vivo claro tim faxina movel',
+      'aluguel luz agua internet telefone celular condominio gas energia enel sabesp iptu vivo claro tim faxina movel',
   'Saúde':
       'farmac drogaria drogasil remedio medic dentista consulta exame academia hospital psicolog plano',
   'Lazer':

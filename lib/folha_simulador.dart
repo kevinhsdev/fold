@@ -194,13 +194,13 @@ class _FolhaSimuladorState extends State<FolhaSimulador> with DigitaValor {
                       if (cartoes.isNotEmpty)
                         Pilula(
                           cartao == null
-                              ? 'Da conta'
+                              ? semCartaoCurto
                               : '${cartao.nome} · ${_simulador.prazo(cartao)} dias',
                           rotulo: cartao == null
-                              ? 'Pagamento: da conta'
+                              ? 'Pagamento: $pagoNaHora'
                               : 'Pagamento: ${cartao.nome}, vence em ${_simulador.prazo(cartao)} dias',
                           icone: cartao == null
-                              ? Icons.account_balance_rounded
+                              ? Icons.payments_rounded
                               : Icons.credit_card_rounded,
                           aberta: _aberto == _Aberto.pagamento,
                           aoTocar: () => _alternar(_Aberto.pagamento),

@@ -20,6 +20,7 @@ import 'planejamento.dart';
 import 'simulador.dart';
 import 'tema.dart';
 import 'transacao.dart';
+import 'tutorial.dart' show Marco;
 
 class TelaInicio extends StatelessWidget {
   final Carteira carteira;
@@ -30,6 +31,7 @@ class TelaInicio extends StatelessWidget {
   final ValueChanged<DateTime> aoMudarMes;
   final ValueChanged<Transacao> aoEditar, aoApagar;
   final VoidCallback aoVerExemplos,
+      aoVerTutorial,
       aoAbrirConta,
       aoImportar,
       aoVerContas,
@@ -60,6 +62,7 @@ class TelaInicio extends StatelessWidget {
     required this.aoEditar,
     required this.aoApagar,
     required this.aoVerExemplos,
+    required this.aoVerTutorial,
     required this.aoImportar,
     required this.aoVerContas,
     required this.aoSimular,
@@ -83,6 +86,7 @@ class TelaInicio extends StatelessWidget {
     final panorama = carteira.panorama(hoje);
     final lista = carteira.lista;
     final itens = doMes(lista, mes);
+    final (:entrou, :saiu) = panorama.movimento(mes);
     final simulador = carteira.simulador(hoje);
     final noTrabalho = carteira.lado == Lado.trabalho;
 
@@ -116,16 +120,29 @@ class TelaInicio extends StatelessWidget {
               excludeFromSemantics: true, // o nome ao lado já diz
             ),
             const SizedBox(width: 10),
-            Text(
-              'Fold',
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.8,
-                color: cores.tinta,
+            // Encolhe em tela estreita, para os botões caberem.
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Fold',
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.8,
+                    color: cores.tinta,
+                  ),
+                ),
               ),
             ),
-            const Spacer(),
+            const SizedBox(width: 8),
+            _BotaoDoTopo(
+              Icons.question_mark_rounded,
+              'Como usar o Fold',
+              aoVerTutorial,
+            ),
+            const SizedBox(width: 8),
             if (conta.disponivel) ...[
               _BotaoDoTopo(
                 descreverConta(conta.estado).$1,
@@ -136,10 +153,13 @@ class TelaInicio extends StatelessWidget {
               ),
               const SizedBox(width: 8),
             ],
-            _BotaoDoTopo(
-              Icons.upload_file_rounded,
-              'Importar extrato ou planilha',
-              aoImportar,
+            Marco(
+              'importar',
+              child: _BotaoDoTopo(
+                Icons.upload_file_rounded,
+                'Importar extrato ou planilha',
+                aoImportar,
+              ),
             ),
             const SizedBox(width: 8),
             _BotaoDoTopo(
@@ -156,7 +176,7 @@ class TelaInicio extends StatelessWidget {
         if (lista.isEmpty && !noTrabalho) ...[
           seletor,
           const SizedBox(height: 16),
-          _Destaque(itens: itens, total: panorama.saldoHoje),
+          _Destaque(entrou - saiu, total: panorama.saldoHoje),
           const SizedBox(height: 28),
           _agora(context, panorama),
           _Vazio(aoVerExemplos: aoVerExemplos, aoImportar: aoImportar),
@@ -187,26 +207,32 @@ class TelaInicio extends StatelessWidget {
               ],
             ),
           ] else ...[
-            _Livre(
-              simulador.livre,
-              // Sem saber o saldo, qualquer número aqui seria chute.
-              semSaldo:
-                  simulador.panorama.saldoHoje <= 0 &&
-                  !simulador.panorama.lista.any(
-                    (t) => t.descricao == nomeDoAcerto,
-                  ),
-              total: panorama.saldoHoje,
-              aoExplicar: aoExplicar,
-              aoInformarSaldo: aoInformarSaldo,
+            Marco(
+              'livre',
+              child: _Livre(
+                simulador.livre,
+                // Sem saber o saldo, qualquer número aqui seria chute.
+                semSaldo:
+                    simulador.panorama.saldoHoje <= 0 &&
+                    !simulador.panorama.lista.any(
+                      (t) => t.descricao == nomeDoAcerto,
+                    ),
+                total: panorama.saldoHoje,
+                aoExplicar: aoExplicar,
+                aoInformarSaldo: aoInformarSaldo,
+              ),
             ),
             const SizedBox(height: 24),
             Row(
               children: [
                 Expanded(
-                  child: _Destacado(
-                    'E se eu comprar?',
-                    'Veja se cabe antes de pagar',
-                    aoTocar: aoSimular,
+                  child: Marco(
+                    'ese',
+                    child: _Destacado(
+                      'E se eu comprar?',
+                      'Veja se cabe antes de pagar',
+                      aoTocar: aoSimular,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -228,35 +254,54 @@ class TelaInicio extends StatelessWidget {
               panorama,
               melhor: simulador.melhorCartao(),
               aoAbrir: aoAbrirCartao,
-              aoVerTodos: aoVerContas,
+              aoVerTodos: () => aoAbrirCartao(
+                panorama.cartoes.first,
+                panorama.cartoes.first.faturaDe(hoje),
+              ),
             ),
             const SizedBox(height: 12),
           ],
           const SizedBox(height: 12),
           seletor,
           const SizedBox(height: 8),
-          _Destaque(itens: itens),
+          _Destaque(entrou - saiu),
+          if (panorama.cartoes.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'Compra no cartão conta no mês em que a fatura vence.',
+                textAlign: TextAlign.center,
+                style: letra(
+                  context,
+                  13,
+                  cor: cores.tinta.withValues(alpha: 0.75),
+                ),
+              ),
+            ),
           const SizedBox(height: 20),
-          Row(
-            children: [
-              Expanded(
-                child: _Total(
-                  'Entrou',
-                  somar(itens, entrada: true),
-                  Icons.south_west_rounded,
-                  cores.entrada,
+          Marco(
+            'mes',
+            child: Row(
+              children: [
+                Expanded(
+                  child: _Total(
+                    'Entrou',
+                    entrou,
+                    Icons.south_west_rounded,
+                    cores.entrada,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _Total(
-                  'Saiu',
-                  somar(itens, entrada: false),
-                  Icons.north_east_rounded,
-                  cores.gasto,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _Total(
+                    'Saiu',
+                    saiu,
+                    Icons.north_east_rounded,
+                    cores.gasto,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: 12),
           CartaoRitmo(lista: lista, mes: mes, hoje: hoje),
@@ -305,16 +350,19 @@ class TelaInicio extends StatelessWidget {
               child: Column(
                 children: [
                   for (final t in dia)
-                    _Item(
-                      t,
+                    Marco(
+                      t.id == recemCriado ? 'recem' : 'item-${t.id}',
                       key: ValueKey(t.id),
-                      novo: t.id == recemCriado,
-                      cartao: carteira.cartoes
-                          .where((c) => c.codigo == t.cartao)
-                          .firstOrNull
-                          ?.nome,
-                      aoEditar: () => aoEditar(t),
-                      aoApagar: () => aoApagar(t),
+                      child: _Item(
+                        t,
+                        novo: t.id == recemCriado,
+                        cartao: carteira.cartoes
+                            .where((c) => c.codigo == t.cartao)
+                            .firstOrNull
+                            ?.nome,
+                        aoEditar: () => aoEditar(t),
+                        aoApagar: () => aoApagar(t),
+                      ),
                     ),
                 ],
               ),
@@ -1013,14 +1061,13 @@ class _Cartoes extends StatelessWidget {
 
 // Quanto sobrou no mês escolhido.
 class _Destaque extends StatelessWidget {
-  final List<Transacao> itens;
+  final int sobrou;
   final int? total; // só no app vazio, quando ele é o número da tela
-  const _Destaque({required this.itens, this.total});
+  const _Destaque(this.sobrou, {this.total});
 
   @override
   Widget build(BuildContext context) {
     final cores = Cores.de(context);
-    final sobrou = saldo(itens);
     return Column(
       children: [
         Text(
@@ -1097,7 +1144,7 @@ class _Item extends StatelessWidget {
   final VoidCallback aoEditar, aoApagar;
   const _Item(
     this.t, {
-    super.key,
+
     required this.novo,
     this.cartao,
     required this.aoEditar,

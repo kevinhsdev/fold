@@ -2,6 +2,8 @@
 // folha_conta.dart: entrar, criar a conta, ver se está tudo salvo e sair.
 // =====================================================================
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'componentes.dart';
@@ -29,7 +31,14 @@ import 'tema.dart';
 
 class FolhaConta extends StatelessWidget {
   final Conta conta;
-  const FolhaConta(this.conta, {super.key});
+  final String nome; // já respondido no primeiro acesso
+  final bool jaTenho;
+  const FolhaConta(
+    this.conta, {
+    super.key,
+    this.nome = '',
+    this.jaTenho = false,
+  });
 
   @override
   Widget build(BuildContext context) => Folha(
@@ -54,7 +63,7 @@ class FolhaConta extends StatelessWidget {
               children: [
                 if (conta.conectada) _Conectada(conta),
                 if (!conta.conectada || conta.estado == EstadoDaConta.expirada)
-                  _Formulario(conta),
+                  _Formulario(conta, nome: nome, jaTenho: jaTenho),
                 if (conta.conectada) _Sair(conta),
               ],
             ),
@@ -67,21 +76,23 @@ class FolhaConta extends StatelessWidget {
 
 class _Formulario extends StatefulWidget {
   final Conta conta;
-  const _Formulario(this.conta);
+  final String nome;
+  final bool jaTenho;
+  const _Formulario(this.conta, {required this.nome, required this.jaTenho});
 
   @override
   State<_Formulario> createState() => _FormularioState();
 }
 
 class _FormularioState extends State<_Formulario> {
-  final _nome = TextEditingController();
+  late final _nome = TextEditingController(text: widget.nome);
   late final _email = TextEditingController(text: widget.conta.email);
   final _senha = TextEditingController();
   final _codigo = TextEditingController();
-  late bool _nova = !widget.conta.conectada;
+  late bool _nova = !widget.conta.conectada && !widget.jaTenho;
   // Esqueceu a senha: primeiro pede o código, depois escolhe a nova.
   bool _esqueceu = false, _codigoEnviado = false;
-  bool _mostrar = false, _ocupado = false;
+  bool _mostrar = false, _ocupado = false, _demorando = false;
   String? _erro;
 
   @override
@@ -114,6 +125,10 @@ class _FormularioState extends State<_Formulario> {
       _ocupado = true;
       _erro = null;
     });
+    // Sem aviso, a espera do servidor acordando parece travamento.
+    final aviso = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _demorando = true);
+    });
     final email = _email.text.trim();
     final erro = pedindo
         ? await widget.conta.pedirCodigo(email)
@@ -128,11 +143,12 @@ class _FormularioState extends State<_Formulario> {
             _senha.text,
             nome: _nova ? _nome.text.trim() : null,
           );
+    aviso.cancel();
     // O navegador ou o celular oferece guardar a senha.
     if (erro == null && !pedindo) TextInput.finishAutofillContext();
     if (!mounted) return;
     setState(() {
-      _ocupado = false;
+      _ocupado = _demorando = false;
       _erro = erro;
       if (pedindo && erro == null) _codigoEnviado = true;
     });
@@ -279,12 +295,14 @@ class _FormularioState extends State<_Formulario> {
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 10),
               child: Text(
-                _erro ?? '',
+                _demorando
+                    ? 'Acordando o servidor. Pode levar até 2 minutos.'
+                    : _erro ?? '',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
-                  color: cores.gasto,
+                  color: _demorando ? cores.tintaSuave : cores.gasto,
                 ),
               ),
             ),

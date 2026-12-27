@@ -423,19 +423,20 @@ class LinhaDeItem extends StatelessWidget {
 class IconeRedondo extends StatelessWidget {
   final IconData icone;
   final Color? cor;
-  const IconeRedondo(this.icone, {super.key, this.cor});
+  final double tamanho;
+  const IconeRedondo(this.icone, {super.key, this.cor, this.tamanho = 40});
 
   @override
   Widget build(BuildContext context) {
     final tom = cor ?? Cores.de(context).tinta;
     return Container(
-      width: 40,
-      height: 40,
+      width: tamanho,
+      height: tamanho,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: tom.withValues(alpha: 0.14),
       ),
-      child: Icon(icone, size: 20, color: tom),
+      child: Icon(icone, size: tamanho / 2, color: tom),
     );
   }
 }
@@ -506,6 +507,7 @@ class Progresso extends StatelessWidget {
         curve: curvaSaida,
         builder: (context, v, _) => Align(
           alignment: Alignment.centerLeft,
+          heightFactor: 1, // sem isto o trilho ocupa a altura que houver
           child: FractionallySizedBox(
             widthFactor: v,
             child: Container(
@@ -578,6 +580,10 @@ class Pilula extends StatelessWidget {
 }
 
 // Uma grade de opções, usada no lugar do teclado.
+// Como o dinheiro saiu, quando não foi num cartão de crédito.
+const pagoNaHora = 'Dinheiro, Pix ou débito';
+const semCartaoCurto = 'Dinheiro ou Pix'; // quando cabe pouco
+
 class Grade<T> extends StatelessWidget {
   final List<(T, String)> opcoes;
   final T atual;

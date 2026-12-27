@@ -16,6 +16,7 @@ import 'folha_trabalho.dart' show PilulaDoLado;
 import 'teclado.dart';
 import 'tema.dart';
 import 'transacao.dart';
+import 'tutorial.dart' show Marco;
 
 // Uma compra já decidida no simulador: falta só dizer o que é.
 typedef Compra = ({int centavos, int vezes, String? cartao});
@@ -70,6 +71,9 @@ class _FolhaLancamentoState extends State<FolhaLancamento>
       ? DateTime.now()
       : widget.editar?.data ?? DateTime.now();
   late String? _cartao = widget.editar?.cartao ?? widget.compra?.cartao;
+  // Ninguém salva sem dizer de onde o dinheiro saiu ou onde entrou.
+  late bool _escolheuCartao = widget.editar != null || _cartao != null;
+  bool _faltaCartao = false;
   late final _devedor = TextEditingController(text: widget.editar?.devedor);
   final _focoDevedor = FocusNode();
   bool _escolheuCategoria = false;
@@ -167,6 +171,9 @@ class _FolhaLancamentoState extends State<FolhaLancamento>
     setState(() {
       _ehEntrada = entrada;
       _vezes = 1;
+      _cartao = null; // no cartão, entrada é estorno: pergunta de novo
+      _escolheuCartao = false;
+      _faltaCartao = false;
       _painel = _Painel.teclado;
       if (!_opcoes.contains(_categoria)) _categoria = _opcoes.first;
     });
@@ -176,6 +183,13 @@ class _FolhaLancamentoState extends State<FolhaLancamento>
     // Escreveu a frase e foi direto no salvar: ela vale.
     if (_frase case final frase? when centavos == 0) _usarFrase(frase);
     if (centavos < _vezes) return recusar(); // nem um centavo por parcela
+    if (!_escolheuCartao) {
+      _alternar(_Painel.teclado); // fecha o teclado do celular
+      return setState(() {
+        _faltaCartao = true;
+        _painel = _Painel.pagamento;
+      });
+    }
     final texto = nome.text.trim();
     final devedor = _devedor.text.trim();
     final lancamento = Transacao(
@@ -256,13 +270,17 @@ class _FolhaLancamentoState extends State<FolhaLancamento>
                     ),
             ),
             const SizedBox(height: 20),
-            ValorGrande(
-              centavos: centavos,
-              erros: erros,
-              ehEntrada: _ehEntrada,
-              mensagem: centavos == 0
-                  ? 'Digite um valor para salvar'
-                  : 'Valor pequeno demais para ${_vezes}x',
+            Marco(
+              'valor',
+              pronto: centavos > 0,
+              child: ValorGrande(
+                centavos: centavos,
+                erros: erros,
+                ehEntrada: _ehEntrada,
+                mensagem: centavos == 0
+                    ? 'Digite um valor para salvar'
+                    : 'Valor pequeno demais para ${_vezes}x',
+              ),
             ),
             _escolhas(cores),
             Padding(
@@ -296,18 +314,21 @@ class _FolhaLancamentoState extends State<FolhaLancamento>
                 ),
               ),
             const SizedBox(height: 12),
-            ChipsDeCategoria(
-              key: ValueKey(_ehEntrada),
-              opcoes: opcoes,
-              atual: _categoria,
-              aoMudar: (nome) => setState(() {
-                _categoria = nome;
-                _escolheuCategoria = true;
-              }),
-              aoCriar: _novaCategoria,
+            Marco(
+              'categoria',
+              child: ChipsDeCategoria(
+                key: ValueKey(_ehEntrada),
+                opcoes: opcoes,
+                atual: _categoria,
+                aoMudar: (nome) => setState(() {
+                  _categoria = nome;
+                  _escolheuCategoria = true;
+                }),
+                aoCriar: _novaCategoria,
+              ),
             ),
             painel(switch (_painel) {
-              _Painel.teclado => teclado,
+              _Painel.teclado => Marco('teclado', child: teclado),
               _Painel.calendario => Calendario(
                 escolhido: _data,
                 hoje: hoje,
@@ -332,13 +353,22 @@ class _FolhaLancamentoState extends State<FolhaLancamento>
                   _painel = _Painel.teclado;
                 }),
               ),
-              _Painel.pagamento => EscolhaDePagamento(
-                cartoes: widget.carteira.cartoes,
-                atual: _cartao,
-                aoEscolher: (c) => setState(() {
-                  _cartao = c;
-                  _painel = _Painel.teclado;
-                }),
+              _Painel.pagamento => Marco(
+                'pagamento',
+                child: EscolhaDePagamento(
+                  cartoes: widget.carteira.cartoes,
+                  atual: _cartao,
+                  semCartao: _ehEntrada ? semCartaoCurto : pagoNaHora,
+                  escolheu: _escolheuCartao,
+                  falta: _faltaCartao,
+                  estorno: _ehEntrada,
+                  aoEscolher: (c) => setState(() {
+                    _cartao = c;
+                    _escolheuCartao = true;
+                    _faltaCartao = false;
+                    _painel = _Painel.teclado;
+                  }),
+                ),
               ),
               _Painel.devedor => _escolhaDeDevedor(cores),
               _Painel.consumo => _escolhaDeConsumo(cores),
@@ -346,14 +376,17 @@ class _FolhaLancamentoState extends State<FolhaLancamento>
             }),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: BotaoPrincipal(
-                widget.previsto
-                    ? (_ehEntrada ? 'Já recebi' : 'Já paguei')
-                    : widget.editar == null
-                    ? 'Salvar ${_ehEntrada ? 'entrada' : 'gasto'}'
-                    : 'Salvar alterações',
-                rotulo: 'Salvar',
-                aoTocar: _salvar,
+              child: Marco(
+                'salvar',
+                child: BotaoPrincipal(
+                  widget.previsto
+                      ? (_ehEntrada ? 'Já recebi' : 'Já paguei')
+                      : widget.editar == null
+                      ? 'Salvar ${_ehEntrada ? 'entrada' : 'gasto'}'
+                      : 'Salvar alterações',
+                  rotulo: 'Salvar',
+                  aoTocar: _salvar,
+                ),
               ),
             ),
           ],
@@ -396,6 +429,27 @@ class _FolhaLancamentoState extends State<FolhaLancamento>
             runSpacing: 8,
             alignment: WrapAlignment.center,
             children: [
+              Marco(
+                'cartao',
+                pronto: _escolheuCartao,
+                child: Pilula(
+                  !_escolheuCartao
+                      ? 'Cartão'
+                      : cartao == null
+                      ? semCartaoCurto
+                      : _ehEntrada
+                      ? 'Estorno no ${cartao.nome}'
+                      : cartao.nome,
+                  rotulo: _escolheuCartao
+                      ? 'Pagamento: ${cartao?.nome ?? pagoNaHora}'
+                      : 'Cartão',
+                  icone: _escolheuCartao && cartao == null
+                      ? Icons.payments_rounded
+                      : Icons.credit_card_rounded,
+                  aberta: _painel == _Painel.pagamento,
+                  aoTocar: () => _alternar(_Painel.pagamento),
+                ),
+              ),
               if (widget.editar == null && !_ehEntrada)
                 Pilula(
                   vezes,
@@ -403,22 +457,11 @@ class _FolhaLancamentoState extends State<FolhaLancamento>
                   aberta: _painel == _Painel.parcelas,
                   aoTocar: () => _alternar(_Painel.parcelas),
                 ),
-              if (widget.carteira.cartoes.isNotEmpty &&
-                  (!_ehEntrada || _cartao != null))
-                Pilula(
-                  cartao?.nome ?? 'Da conta',
-                  rotulo: 'Pagamento: ${cartao?.nome ?? 'da conta'}',
-                  icone: cartao == null
-                      ? Icons.account_balance_rounded
-                      : Icons.credit_card_rounded,
-                  aberta: _painel == _Painel.pagamento,
-                  aoTocar: () => _alternar(_Painel.pagamento),
-                ),
               if (!_ehEntrada)
                 Pilula(
-                  devedor.isEmpty ? 'É meu' : '$devedor me deve',
+                  devedor.isEmpty ? 'Comprei para mim' : '$devedor me deve',
                   rotulo:
-                      'De quem é: ${devedor.isEmpty ? 'meu' : '$devedor me deve'}',
+                      'Para quem: ${devedor.isEmpty ? 'para mim' : '$devedor me deve'}',
                   icone: Icons.person_rounded,
                   aberta: _painel == _Painel.devedor,
                   aoTocar: () => _alternar(_Painel.devedor),
@@ -600,7 +643,7 @@ class _FolhaLancamentoState extends State<FolhaLancamento>
           runSpacing: 8,
           alignment: WrapAlignment.center,
           children: [
-            Pilula('É meu mesmo', aoTocar: () => usar('')),
+            Pilula('Foi para mim', aoTocar: () => usar('')),
             for (final nome in conhecidos)
               Pilula(nome, aoTocar: () => usar(nome)),
           ],

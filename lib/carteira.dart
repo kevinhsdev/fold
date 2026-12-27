@@ -10,7 +10,9 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'extrato.dart' show codigoDe, simplificar;
 import 'planejamento.dart';
+import 'plano.dart';
 import 'simulador.dart';
 import 'transacao.dart';
 
@@ -42,6 +44,36 @@ class Colecao<T extends Cadastro> {
 }
 
 class Carteira extends ChangeNotifier {
+  // A do tutorial: números de mentira que nunca são salvos nem enviados.
+  final bool demonstracao;
+  Carteira() : demonstracao = false;
+  Carteira.demonstracao(DateTime hoje) : demonstracao = true {
+    adicionarExemplos(hoje);
+    for (final (codigo, nome, banco, compras) in [
+      (7, 'Itaú', 'itau', const {'Livro de Java', 'Show'}),
+      (8, 'Inter', 'inter', const {'Uber'}),
+    ]) {
+      final cartao = CartaoDeCredito(
+        codigo: _codigoDeExemplo(codigo),
+        nome: nome,
+        banco: banco,
+        bandeira: 'mastercard',
+        fechamento: 3,
+        vencimento: 10,
+        pagas: cartoes.first.pagas,
+      );
+      _cartoes.itens[cartao.codigo] = cartao;
+      for (var i = 0; i < _lista.length; i++) {
+        if (compras.contains(_lista[i].descricao)) {
+          _lista[i] = _lista[i].com({'cartao': cartao.codigo});
+        }
+      }
+    }
+    definirLimite('Alimentação', 70000);
+    acertarSaldo(180000, hoje, Lado.tudo);
+    pronta = true;
+  }
+
   static const _chave = 'transacoes';
   static const _lote = 500; // o máximo que a API aceita por vez
 
@@ -77,6 +109,7 @@ class Carteira extends ChangeNotifier {
   VoidCallback? aoMudar; // a Conta escuta aqui para sincronizar
 
   bool pronta = false; // já terminou de ler o aparelho?
+  bool novata = false; // primeira vez que a pessoa abre o app
 
   // O que as telas mostram: só o lado escolhido. `todas` é o que está guardado.
   List<Transacao> get lista => verDe(_lista, lado);
@@ -100,7 +133,7 @@ class Carteira extends ChangeNotifier {
       _aApagar.length +
       _limitesAEnviar.length +
       _cadastrosAEnviar.length;
-  bool get temExemplos => _lista.any((t) => t.exemplo);
+  bool get temExemplos => !demonstracao && _lista.any((t) => t.exemplo);
   List<CartaoDeCredito> get cartoes => _cartoes.itens.values.toList();
   List<Fixa> get fixas => verFixasDe(todasFixas, lado);
   List<Fixa> get todasFixas => _fixas.itens.values.toList();
@@ -155,6 +188,13 @@ class Carteira extends ChangeNotifier {
     // Com conta, espera a sincronização: outro aparelho pode já ter lançado.
     if (!conectada) lancarAutomaticas(DateTime.now());
     _ordenar();
+    // Quem fechou no meio das perguntas volta para elas; quem já usava o app
+    // antes de elas existirem, não.
+    novata =
+        !conectada &&
+        !(prefs.getBool('apresentado') ??
+            (_lista.isNotEmpty || cartoes.isNotEmpty));
+    if (novata) await prefs.setBool('apresentado', false);
     pronta = true;
     notifyListeners();
   }
@@ -331,9 +371,102 @@ class Carteira extends ChangeNotifier {
     _marcarCadastro(colecao, item.codigo);
   }
 
+  // Traz a planilha inteira e devolve como desfazer.
+  VoidCallback aplicarPlano(Plano plano, DateTime hoje) {
+    // O cartão que ela já cadastrou continua sendo o mesmo, com o que ela
+    // ajustou; da planilha vem só o que faltava.
+    final meus = <String, CartaoDeCredito>{};
+    final antes = <CartaoDeCredito>[], criados = <CartaoDeCredito>[];
+    for (final c in plano.cartoes) {
+      final meu = cartoes
+          .where(
+            (x) =>
+                x.codigo == c.codigo ||
+                x.banco != null && x.banco == c.banco ||
+                simplificar(x.nome) == simplificar(c.nome),
+          )
+          .firstOrNull;
+      meu == null ? criados.add(c) : antes.add(meu);
+      meus[c.codigo] = meu == null
+          ? c
+          : CartaoDeCredito.deMapa({
+              ...meu.paraMapa(),
+              'limite': (meu.limite ?? c.limite ?? 0) == 0
+                  ? null
+                  : (meu.limite ?? c.limite)! / 100,
+            }).comPagas({...meu.pagas, ...c.pagas});
+    }
+
+    final novos = [
+      for (final t in plano.lancamentos)
+        t.cartao == null ? t : t.com({'cartao': meus[t.cartao]?.codigo}),
+    ];
+    final codigos = {for (final t in novos) t.codigo};
+    final tirados = _lista
+        .where((t) => plano.trouxe(t) || codigos.contains(t.codigo))
+        .toList();
+    // A fatura vale o total da planilha: as compras que o app já conhece
+    // entram na conta, e só o que falta vira uma linha.
+    final conhecidas = Panorama(
+      lista: [..._lista.where((t) => !tirados.contains(t)), ...novos],
+      fixas: const [],
+      cartoes: meus.values.toList(),
+      hoje: hoje,
+    );
+    for (final (:cartao, :mes, :centavos) in plano.faturas) {
+      final meu = meus[cartao]!;
+      final falta = centavos - conhecidas.fatura(meu, mes).total;
+      if (falta <= 0) continue;
+      final fecha = meu.fechamentoDa(mes);
+      novos.add(
+        Transacao(
+          codigo: codigoDe('fatura|${meu.codigo}|${diaIso(mes)}'),
+          descricao: nomeDaFatura(mes),
+          centavos: falta,
+          ehEntrada: false,
+          categoria: 'Outros',
+          data: DateTime(fecha.year, fecha.month, fecha.day - 1, 12),
+          cartao: meu.codigo,
+        ),
+      );
+    }
+
+    _mudar(() {
+      for (final c in meus.values) {
+        _por(_cartoes, c);
+      }
+    });
+    apagarTodos(tirados);
+    guardarTodos(novos);
+    return () {
+      apagarTodos(novos);
+      _mudar(() {
+        criados.forEach(_tirarCartao);
+        for (final c in antes) {
+          _por(_cartoes, c);
+        }
+      });
+      guardarTodos(tirados);
+    };
+  }
+
+  void _tirarCartao(CartaoDeCredito c) => _tirar(_cartoes, c);
+
   void _marcarCadastro(Colecao colecao, String codigo) {
     if (conectada) _cadastrosAEnviar['${colecao.nome}:$codigo'] = ++_revisao;
     _publicarIcones();
+  }
+
+  Future<void> apresentar() async {
+    novata = false;
+    notifyListeners();
+    await (await SharedPreferences.getInstance()).setBool('apresentado', true);
+  }
+
+  // O tutorial acabou: as telas voltam a mostrar os dados de verdade.
+  void reassumir() {
+    _publicarIcones();
+    notifyListeners();
   }
 
   void _publicarIcones() =>
@@ -671,6 +804,7 @@ class Carteira extends ChangeNotifier {
   });
 
   Future<void> _salvar() async {
+    if (demonstracao) return;
     final fila = jsonEncode({
       for (final (nome, mapa) in _filas) nome: mapa.keys.toList(),
     });

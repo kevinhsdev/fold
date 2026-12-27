@@ -13,6 +13,7 @@ import 'planejamento.dart';
 import 'tela_inicio.dart' show SeletorDeMes;
 import 'tema.dart';
 import 'transacao.dart';
+import 'tutorial.dart' show Marco;
 
 class TelaAnalise extends StatefulWidget {
   final Carteira carteira;
@@ -71,77 +72,83 @@ class _TelaAnaliseState extends State<TelaAnalise> {
           ),
           const SizedBox(height: 16),
         ],
-        Cartao(
-          child: partes.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 48),
-                  child: Text(
-                    'Sem gastos em ${nomeDoMes(widget.mes)}.\nQuando houver, eles aparecem aqui por categoria.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 15,
-                      height: 1.45,
-                      fontWeight: FontWeight.w500,
-                      color: cores.tintaSuave,
+        Marco(
+          'rosca',
+          child: Cartao(
+            child: partes.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 48),
+                    child: Text(
+                      'Sem gastos em ${nomeDoMes(widget.mes)}.\nQuando houver, eles aparecem aqui por categoria.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 15,
+                        height: 1.45,
+                        fontWeight: FontWeight.w500,
+                        color: cores.tintaSuave,
+                      ),
                     ),
-                  ),
-                )
-              : Column(
-                  children: [
-                    const SizedBox(height: 8),
-                    Rosca(
-                      key: ValueKey(widget.mes),
-                      partes: partes,
-                      marcada: marcada,
-                      centro: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            marcada ?? 'Gastos',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: cores.tintaSuave,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          FittedBox(
-                            child: NumeroRolante(
-                              formatarDinheiro(valor),
-                              estilo: TextStyle(
-                                fontSize: 24,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.6,
-                                color: cores.tinta,
+                  )
+                : Column(
+                    children: [
+                      const SizedBox(height: 8),
+                      Rosca(
+                        key: ValueKey(widget.mes),
+                        partes: partes,
+                        marcada: marcada,
+                        centro: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              marcada ?? 'Gastos',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: cores.tintaSuave,
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    for (final p in partes)
-                      _Linha(
-                        categoria: p.key,
-                        centavos: p.value,
-                        fracao: p.value / total,
-                        marcada: p.key == marcada,
-                        aoTocar: () => setState(
-                          () => _marcada = p.key == marcada ? null : p.key,
+                            const SizedBox(height: 2),
+                            FittedBox(
+                              child: NumeroRolante(
+                                formatarDinheiro(valor),
+                                estilo: TextStyle(
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.6,
+                                  color: cores.tinta,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                  ],
-                ),
+                      const SizedBox(height: 20),
+                      for (final p in partes)
+                        _Linha(
+                          categoria: p.key,
+                          centavos: p.value,
+                          fracao: p.value / total,
+                          marcada: p.key == marcada,
+                          aoTocar: () => setState(
+                            () => _marcada = p.key == marcada ? null : p.key,
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
         ),
         const SizedBox(height: 12),
         // Limite é da pessoa: no lado do negócio ele não aparece.
         if (widget.carteira.lado != Lado.trabalho) ...[
-          _CartaoLimites(
-            limites: widget.carteira.limites,
-            categorias: widget.carteira.categorias(entrada: false),
-            lista: widget.carteira.listaDaPessoa,
-            mes: widget.mes,
-            aoAbrir: widget.aoAbrirLimite,
+          Marco(
+            'limites',
+            child: _CartaoLimites(
+              limites: widget.carteira.limites,
+              categorias: widget.carteira.categorias(entrada: false),
+              lista: widget.carteira.listaDaPessoa,
+              mes: widget.mes,
+              aoAbrir: widget.aoAbrirLimite,
+            ),
           ),
           const SizedBox(height: 12),
         ],

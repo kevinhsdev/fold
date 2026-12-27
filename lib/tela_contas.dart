@@ -1,5 +1,5 @@
 // =====================================================================
-// tela_contas.dart: o que tem para pagar e receber no mês, os cartões,
+// tela_contas.dart: o que tem para pagar e receber no mês,
 // quem me deve e as contas fixas. É a planilha da casa, só que ela mesma
 // diz o que vence e o que atrasou.
 // =====================================================================
@@ -16,6 +16,7 @@ import 'planejamento.dart';
 import 'tela_inicio.dart' show SeletorDeMes;
 import 'tema.dart';
 import 'transacao.dart';
+import 'tutorial.dart' show Marco;
 
 class TelaContas extends StatelessWidget {
   final Carteira carteira;
@@ -24,8 +25,7 @@ class TelaContas extends StatelessWidget {
   final ValueChanged<DateTime> aoMudarMes;
   final ValueChanged<Compromisso> aoMarcar, aoAbrirCompromisso;
   final void Function([Fixa? fixa]) aoAbrirFixa;
-  final VoidCallback aoCriarCartao, aoImportar;
-  final void Function(CartaoDeCredito cartao, DateTime mes) aoAbrirCartao;
+  final VoidCallback aoImportar;
   final ValueChanged<String> aoAbrirDivida;
   final ValueChanged<Assinatura> aoAbrirAssinatura;
   final ValueChanged<Meta> aoAbrirMeta;
@@ -43,8 +43,6 @@ class TelaContas extends StatelessWidget {
     required this.aoMarcar,
     required this.aoAbrirCompromisso,
     required this.aoAbrirFixa,
-    required this.aoCriarCartao,
-    required this.aoAbrirCartao,
     required this.aoAbrirDivida,
     required this.aoAbrirAssinatura,
     required this.aoImportar,
@@ -96,91 +94,55 @@ class TelaContas extends StatelessWidget {
         ],
         _Resumo(compromissos: compromissos, mes: mes, lista: carteira.lista),
         const SizedBox(height: 12),
-        Cartao(
-          recuo: const EdgeInsets.fromLTRB(12, 12, 8, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Padding(
-                padding: EdgeInsets.only(left: 8),
-                child: CabecalhoDeSecao('Para pagar e receber'),
-              ),
-              if (compromissos.isEmpty)
-                const Convite(
-                  'Nada marcado para este mês. Cadastre uma conta fixa ou um cartão e o Fold lembra do que vence.',
+        Marco(
+          'vencer',
+          child: Cartao(
+            recuo: const EdgeInsets.fromLTRB(12, 12, 8, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(left: 8),
+                  child: CabecalhoDeSecao('Para pagar e receber'),
                 ),
-              for (final c in compromissos)
-                LinhaDeItem(
-                  key: ValueKey('${c.titulo}${c.mes}'),
-                  icone: c.fatura == null
-                      ? IconeCategoria(c.fixa!.categoria, tamanho: 40)
-                      : MiniCartao(c.fatura!.cartao),
-                  titulo: c.titulo,
-                  detalhe: c.situacao(hoje),
-                  corDoDetalhe: c.atrasado(hoje) ? cores.gasto : null,
-                  valor:
-                      '${c.ehEntrada ? '+ ' : ''}${formatarDinheiro(c.centavos)}',
-                  corDoValor: c.ehEntrada
-                      ? cores.entrada
-                      : c.pago
-                      ? cores.tintaSuave
-                      : null,
-                  aoTocar: () => aoAbrirCompromisso(c),
-                  // Fatura aberta ainda pode crescer: não dá para dar baixa.
-                  noFim: c.fatura != null && !c.pago && !c.fatura!.fechada(hoje)
-                      ? const SizedBox(width: 44)
-                      : BotaoFeito(
-                          feito: c.pago,
-                          rotulo: c.pago
-                              ? 'Desfazer ${c.titulo}'
-                              : 'Marcar ${c.titulo} como ${c.ehEntrada ? 'recebido' : 'pago'}',
-                          aoTocar: () => aoMarcar(c),
-                        ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 28),
-        Padding(
-          padding: const EdgeInsets.only(left: 8),
-          child: CabecalhoDeSecao(
-            'Cartões',
-            acao: BotaoRedondo(Icons.add_rounded, 'Novo cartão', aoCriarCartao),
-          ),
-        ),
-        const SizedBox(height: 8),
-        if (carteira.cartoes.isEmpty)
-          const Cartao(
-            recuo: EdgeInsets.all(12),
-            child: Convite(
-              'Diga o dia em que o cartão fecha e o dia em que vence. Cada compra cai sozinha na fatura certa.',
-            ),
-          )
-        else
-          SizedBox(
-            height: CartaoVisual.altura(context),
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              clipBehavior: Clip.none,
-              itemCount: carteira.cartoes.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 12),
-              itemBuilder: (context, i) {
-                final cartao = carteira.cartoes[i];
-                return Toque(
-                  aoTocar: () => aoAbrirCartao(cartao, mes),
-                  rotulo: 'Cartão ${cartao.nome}',
-                  raio: 24,
-                  child: CartaoVisual(
-                    cartao,
-                    fatura: panorama.fatura(cartao, mes),
-                    usado: panorama.usado(cartao),
-                    hoje: hoje,
+                if (compromissos.isEmpty)
+                  const Convite(
+                    'Nada marcado para este mês. Cadastre uma conta fixa ou um cartão e o Fold lembra do que vence.',
                   ),
-                );
-              },
+                for (final c in compromissos)
+                  LinhaDeItem(
+                    key: ValueKey('${c.titulo}${c.mes}'),
+                    icone: c.fatura == null
+                        ? IconeCategoria(c.fixa!.categoria, tamanho: 40)
+                        : MiniCartao(c.fatura!.cartao),
+                    titulo: c.titulo,
+                    detalhe: c.situacao(hoje),
+                    corDoDetalhe: c.atrasado(hoje) ? cores.gasto : null,
+                    valor:
+                        '${c.ehEntrada ? '+ ' : ''}${formatarDinheiro(c.centavos)}',
+                    corDoValor: c.ehEntrada
+                        ? cores.entrada
+                        : c.pago
+                        ? cores.tintaSuave
+                        : null,
+                    aoTocar: () => aoAbrirCompromisso(c),
+                    // Fatura aberta ainda pode crescer: não dá para dar baixa.
+                    noFim:
+                        c.fatura != null && !c.pago && !c.fatura!.fechada(hoje)
+                        ? const SizedBox(width: 44)
+                        : BotaoFeito(
+                            feito: c.pago,
+                            rotulo: c.pago
+                                ? 'Desfazer ${c.titulo}'
+                                : 'Marcar ${c.titulo} como ${c.ehEntrada ? 'recebido' : 'pago'}',
+                            aoTocar: () => aoMarcar(c),
+                          ),
+                  ),
+              ],
             ),
           ),
-        const SizedBox(height: 28),
+        ),
+        const SizedBox(height: 12),
         Cartao(
           recuo: const EdgeInsets.fromLTRB(12, 12, 12, 12),
           child: Column(
@@ -197,7 +159,7 @@ class TelaContas extends StatelessWidget {
               ),
               if (devem.isEmpty)
                 const Convite(
-                  'Comprou para alguém? No lançamento, toque em "É meu" e escreva o nome. O Fold guarda quanto falta devolver.',
+                  'Comprou para alguém? No lançamento, toque em "Comprei para mim" e escreva o nome. O Fold guarda quanto falta devolver.',
                 ),
               for (final d in devem)
                 LinhaDeItem(

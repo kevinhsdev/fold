@@ -181,7 +181,8 @@ class Conta extends ChangeNotifier {
         },
         body: jsonEncode(corpo),
       )
-      .timeout(const Duration(seconds: 15));
+      // Servidor grátis dorme sem uso e pode passar de 1 minuto para acordar.
+      .timeout(const Duration(minutes: 2));
 
   static Object? _ler(http.Response r) => jsonDecode(utf8.decode(r.bodyBytes));
 

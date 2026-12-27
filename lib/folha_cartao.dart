@@ -1,5 +1,5 @@
 // =====================================================================
-// folha_cartao.dart: cadastrar um cartão e abrir a fatura dele.
+// folha_cartao.dart: cadastrar um cartão e receber de quem me deve.
 // =====================================================================
 
 import 'package:material_ui/material_ui.dart';
@@ -109,7 +109,7 @@ class _FolhaCartaoState extends State<FolhaCartao> with DigitaValor, PedeNome {
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
                 child: Text(
-                  'Toque na lixeira de novo para apagar. As compras dele continuam no app, como se tivessem saído da conta.',
+                  'Toque na lixeira de novo para apagar. As compras dele continuam no app, como pagas em dinheiro, Pix ou débito.',
                   textAlign: TextAlign.center,
                   style: letra(
                     context,
@@ -300,165 +300,6 @@ class _EscolhaDeBanco extends StatelessWidget {
                   ),
                 ),
               ),
-          ],
-        ),
-      );
-    },
-  );
-}
-
-// A fatura, mês a mês. Fecha devolvendo o que fazer em seguida, se for abrir
-// outra folha: uma por vez na tela.
-class FolhaFatura extends StatefulWidget {
-  final Carteira carteira;
-  final CartaoDeCredito cartao;
-  final DateTime mes;
-  final ValueChanged<Transacao> aoEditar;
-  final ValueChanged<CartaoDeCredito> aoEditarCartao;
-  const FolhaFatura(
-    this.carteira, {
-    super.key,
-    required this.cartao,
-    required this.mes,
-    required this.aoEditar,
-    required this.aoEditarCartao,
-  });
-
-  @override
-  State<FolhaFatura> createState() => _FolhaFaturaState();
-}
-
-class _FolhaFaturaState extends State<FolhaFatura> {
-  final _hoje = DateTime.now();
-  late DateTime _mes = widget.mes;
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.carteira,
-    builder: (context, _) {
-      final cartao = widget.carteira.cartoes.firstWhere(
-        (c) => c.codigo == widget.cartao.codigo,
-        orElse: () => widget.cartao,
-      );
-      // A fatura inteira, dos dois lados: é ela que o banco cobra.
-      final panorama = widget.carteira.tudo(_hoje);
-      final fatura = panorama.fatura(cartao, _mes);
-      final itens = fatura.itens..sort((a, b) => b.data.compareTo(a.data));
-      final lancados = {for (final t in widget.carteira.todas) t.codigo};
-
-      Widget seta(int passo, IconData icone, String rotulo) => BotaoRedondo(
-        icone,
-        rotulo,
-        () => setState(() => _mes = somarMeses(_mes, passo)),
-      );
-
-      return Folha(
-        child: Column(
-          children: [
-            TopoDaFolha(
-              centro: TituloDaFolha(cartao.nome),
-              acao: BotaoRedondo(
-                Icons.tune_rounded,
-                'Editar cartão',
-                () => Navigator.pop<VoidCallback>(
-                  context,
-                  () => widget.aoEditarCartao(cartao),
-                ),
-              ),
-            ),
-            const SizedBox(height: 18),
-            SizedBox(
-              height: CartaoVisual.altura(context),
-              child: CartaoVisual(
-                cartao,
-                fatura: fatura,
-                usado: panorama.usado(cartao),
-                hoje: _hoje,
-              ),
-            ),
-            const SizedBox(height: 14),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: [
-                  seta(-1, Icons.chevron_left_rounded, 'Fatura anterior'),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Text(
-                        fatura.fechada(_hoje)
-                            ? 'Fechou em ${fatura.fechamento.day} de ${mesCurto(fatura.fechamento)}'
-                            : 'Fecha em ${fatura.fechamento.day} de ${mesCurto(fatura.fechamento)}. Compras a partir daí vão para a próxima.',
-                        textAlign: TextAlign.center,
-                        style: letra(context, 13, suave: true),
-                      ),
-                    ),
-                  ),
-                  seta(1, Icons.chevron_right_rounded, 'Próxima fatura'),
-                ],
-              ),
-            ),
-            if (somar(itens.where((t) => t.trabalho), entrada: false)
-                case final doTrabalho when doTrabalho > 0)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  '${formatarDinheiro(doTrabalho)} são de ${widget.carteira.nomeDoTrabalho}',
-                  style: letra(context, 14, peso: 700),
-                ),
-              ),
-            const SizedBox(height: 8),
-            if (itens.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 28),
-                child: Text(
-                  'Nenhuma compra nesta fatura.',
-                  style: letra(context, 15, suave: true),
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Column(
-                children: [
-                  for (final t in itens)
-                    LinhaDeItem(
-                      icone: IconeCategoria(t.categoria, tamanho: 40),
-                      titulo: t.descricao,
-                      detalhe: [
-                        if (lancados.contains(t.codigo))
-                          formatarDia(t.data, _hoje)
-                        else
-                          'previsto para ${t.data.day}/${t.data.month}',
-                        if (t.parcela case final p?)
-                          '${p.numero} de ${p.total}',
-                        ?t.devedor,
-                      ].join(' · '),
-                      valor:
-                          '${t.ehEntrada ? '+ ' : ''}${formatarDinheiro(t.centavos)}',
-                      aoTocar: lancados.contains(t.codigo)
-                          ? () => Navigator.pop<VoidCallback>(
-                              context,
-                              () => widget.aoEditar(t),
-                            )
-                          : null,
-                    ),
-                ],
-              ),
-            ),
-            if (fatura.total > 0 && fatura.fechada(_hoje)) ...[
-              const SizedBox(height: 12),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: BotaoPrincipal(
-                  fatura.paga
-                      ? 'Desfazer pagamento'
-                      : 'Paguei ${formatarDinheiro(fatura.total)}',
-                  discreto: fatura.paga,
-                  aoTocar: () =>
-                      widget.carteira.marcarFatura(fatura, paga: !fatura.paga),
-                ),
-              ),
-            ],
           ],
         ),
       );

@@ -8,9 +8,12 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'carteira.dart';
 import 'componentes.dart';
+import 'bancos.dart' show MiniCartao;
+import 'esqueleto.dart';
 import 'extrato.dart';
 import 'folha_fixa.dart' show EscolhaDePagamento;
 import 'folha_trabalho.dart' show PilulaDoLado;
+import 'plano.dart';
 import 'planilha.dart';
 import 'teclado.dart';
 import 'tema.dart';
@@ -28,7 +31,7 @@ Future<List<int>?> escolherExtrato() async {
         : const [
             XTypeGroup(
               label: 'Extrato ou planilha',
-              extensions: ['ofx', 'csv', 'xlsx'],
+              extensions: ['ofx', 'csv', 'xlsx', 'json'],
               uniformTypeIdentifiers: ['public.data'],
             ),
           ],
@@ -53,12 +56,14 @@ class FolhaImportar extends StatefulWidget {
 
 class _FolhaImportarState extends State<FolhaImportar> {
   final _hoje = DateTime.now();
+  Plano? _plano; // a planilha com o ano inteiro e os cartões
   List<Aba>? _abas; // a planilha tem várias: qual delas?
   List<ItemParaImportar>? _itens;
   bool _ehCartao = false;
   int _repetidos = 0;
   String? _cartao, _erro;
   bool _escolhendoCartao = false;
+  bool _lendo = false;
   ItemParaImportar? _aberto; // mostrando as categorias dele
 
   Future<void> _escolher({bool planilha = false}) async {
@@ -70,6 +75,17 @@ class _FolhaImportarState extends State<FolhaImportar> {
       return;
     }
     if (bytes == null || !mounted) return;
+    // Mostra que está lendo antes de começar: planilha grande demora.
+    setState(() => _lendo = true);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    if (!mounted) return;
+    _lendo = false;
+    if (lerPlano(bytes, _hoje) case final plano?) {
+      return setState(() {
+        _plano = plano;
+        _erro = null;
+      });
+    }
     // Tocou no botão errado? Tenta do outro jeito antes de desistir.
     final doBanco = planilha ? null : lerExtrato(bytes);
     var abas = doBanco != null
@@ -128,7 +144,11 @@ class _FolhaImportarState extends State<FolhaImportar> {
         const SizedBox(height: 20),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _itens != null
+          child: _lendo
+              ? const Esqueleto(child: EsqueletoDeLinhas(6))
+              : _plano != null
+              ? _resumoDoPlano(_plano!)
+              : _itens != null
               ? _conferencia(_itens!)
               : _abas != null
               ? _escolherAba(_abas!)
@@ -137,6 +157,111 @@ class _FolhaImportarState extends State<FolhaImportar> {
       ],
     ),
   );
+
+  // O ano inteiro tem linhas demais para conferir uma a uma. O que dá para
+  // comparar com a planilha é o total de cada mês.
+  Widget _resumoDoPlano(Plano plano) {
+    final cores = Cores.de(context);
+    final cartoes = plano.cartoes.length;
+    Widget linha(String mes, String entra, String sai, {bool topo = false}) {
+      Widget celula(String texto, TextAlign lado, Color? cor) => Expanded(
+        child: Text(
+          texto,
+          textAlign: lado,
+          maxLines: 1,
+          style: letra(
+            context,
+            topo ? 12 : 14,
+            peso: topo ? 600 : 700,
+            suave: topo,
+            cor: topo ? null : cor,
+          ),
+        ),
+      );
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Row(
+          children: [
+            celula(mes, TextAlign.left, null),
+            celula(entra, TextAlign.right, cores.entrada),
+            celula(sai, TextAlign.right, null),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Confira com a sua planilha',
+          textAlign: TextAlign.center,
+          style: letra(context, 18, peso: 800),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Os totais de cada mês têm que bater. Se você já trouxe esta planilha antes, o que veio dela será trocado, sem somar duas vezes.',
+          textAlign: TextAlign.center,
+          style: letra(context, 13, suave: true).copyWith(height: 1.45),
+        ),
+        const SizedBox(height: 12),
+        linha('Mês', 'Entra', 'Sai', topo: true),
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.3,
+          ),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              for (final mes in plano.meses)
+                linha(
+                  '${mesCurto(mes)} ${mes.year}',
+                  formatarDinheiro(plano.total(mes).entra),
+                  formatarDinheiro(plano.total(mes).sai),
+                ),
+            ],
+          ),
+        ),
+        if (cartoes > 0) ...[
+          const SizedBox(height: 16),
+          Text(
+            cartoes == 1 ? '1 cartão' : '$cartoes cartões',
+            textAlign: TextAlign.center,
+            style: letra(context, 14, peso: 700),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: [
+              for (final c in plano.cartoes)
+                SizedBox(
+                  width: 74,
+                  child: Column(
+                    spacing: 4,
+                    children: [
+                      MiniCartao(c, largura: 56),
+                      Text(
+                        c.nome,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: letra(context, 12, suave: true),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 18),
+        BotaoPrincipal(
+          'Trazer tudo',
+          aoTocar: () => Navigator.pop<Object>(context, plano),
+        ),
+      ],
+    );
+  }
 
   Widget _escolherAba(List<Aba> abas) => Column(
     children: [
@@ -290,8 +415,11 @@ class _FolhaImportarState extends State<FolhaImportar> {
           const SizedBox(height: 12),
           Center(
             child: Pilula(
-              cartao == null ? 'Extrato da conta' : 'Fatura ${cartao.nome}',
-              rotulo: 'De onde é: ${cartao?.nome ?? 'conta'}',
+              cartao == null
+                  ? 'É o extrato do banco'
+                  : 'É a fatura do ${cartao.nome}',
+              rotulo:
+                  'O que é este arquivo: ${cartao == null ? 'extrato do banco' : 'fatura do ${cartao.nome}'}',
               icone: cartao == null
                   ? Icons.account_balance_rounded
                   : Icons.credit_card_rounded,
@@ -305,6 +433,7 @@ class _FolhaImportarState extends State<FolhaImportar> {
             EscolhaDePagamento(
               cartoes: cartoes,
               atual: _cartao,
+              semCartao: 'Extrato do banco',
               aoEscolher: (c) => setState(() {
                 _cartao = c;
                 _escolhendoCartao = false;

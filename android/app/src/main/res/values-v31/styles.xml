@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 em diante mostra uma abertura própria. Aqui ela é só a cor de
+     fundo: a logo se monta em abertura.dart. -->
+<resources>
+    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@color/fundo_do_app</item>
+        <item name="android:windowSplashScreenBackground">@color/fundo_do_app</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+    </style>
+</resources>

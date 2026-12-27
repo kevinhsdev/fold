@@ -7,7 +7,7 @@ description: App simples para controlar gastos e entradas de dinheiro.
 # Impede publicar sem querer no pub.dev (repositório público de pacotes).
 publish_to: 'none'
 # Versão do app: 3.0.0 é a versão "visível", +3 é o número do build.
-version: 3.1.0+4
+version: 3.2.0+5
 
 # Versões do Dart aceitas pelo projeto (3.10 ou mais novo).
 environment:

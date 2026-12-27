@@ -4,6 +4,7 @@
 
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'abertura.dart';
 import 'casca.dart';
 import 'folha_importar.dart' show EscolherArquivo, escolherExtrato;
 import 'tema.dart';
@@ -37,7 +38,13 @@ class MeuApp extends StatelessWidget {
       theme: criarTema(Brightness.light),
       darkTheme: criarTema(Brightness.dark),
       themeMode: modo,
-      home: Casca(api: api, cliente: cliente, escolherArquivo: escolherArquivo),
+      home: Abertura(
+        child: Casca(
+          api: api,
+          cliente: cliente,
+          escolherArquivo: escolherArquivo,
+        ),
+      ),
     ),
   );
 }

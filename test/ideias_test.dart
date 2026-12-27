@@ -6,7 +6,17 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'dart:convert';
 import 'app_test.dart'
-    show abrir, achar, botao, digitar, item, lancar, rolarAte, salvos, tocar;
+    show
+        abrir,
+        achar,
+        botao,
+        digitar,
+        item,
+        lancar,
+        rolarAte,
+        salvos,
+        semCartao,
+        tocar;
 
 final hoje = DateTime.now();
 Transacao gasto(
@@ -140,6 +150,7 @@ void main() {
     await tocar(t, botao('Troca e garantia'));
     await tocar(t, botao('Comprei pela internet'));
     await tocar(t, botao('1 ano'));
+    await semCartao(t);
     await tocar(t, botao('Salvar'));
     final detalhes = (await salvos()).first['detalhes'] as Map;
     expect(
