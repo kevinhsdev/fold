@@ -1,5 +1,6 @@
 // Testa as contas e a formatação, sem abrir nenhuma tela.
 
+import 'package:controle_gastos/planejamento.dart';
 import 'package:controle_gastos/transacao.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -78,7 +79,13 @@ void main() {
       criar(999, entrada: true, data: DateTime(2026, 11, 2)),
       criar(999, data: DateTime(2026, 10, 2)),
     ];
-    expect(gastoAcumulado(lista, mes, ateDia: 4), [100, 100, 150, 150]);
+    final panorama = Panorama(
+      lista: lista,
+      fixas: const [],
+      cartoes: const [],
+      hoje: DateTime(2026, 11, 4),
+    );
+    expect(panorama.acumulado(mes), [100, 100, 150, 150]);
   });
 
   test('categorias vêm da maior para a menor', () {

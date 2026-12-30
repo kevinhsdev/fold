@@ -51,6 +51,9 @@ class Fixa implements Cadastro {
     this.pulados = const {},
   }) : codigo = codigo ?? novoCodigo();
 
+  // Marcada para um mês só: não se repete.
+  bool get umaVez => fim == inicio;
+
   // Dia 31 em fevereiro vence no dia 28.
   DateTime vencimento(DateTime mes) => diaNoMes(mes, dia);
 
@@ -122,18 +125,16 @@ class Fixa implements Cadastro {
 
 List<Fixa> verFixasDe(Iterable<Fixa> fixas, Lado lado) => [
   for (final f in fixas)
-    if (switch (lado) {
-          Lado.tudo => f.ehRetirada ? null : f,
-          Lado.trabalho => f.trabalho ? f : null,
-          Lado.pessoal =>
-            f.ehRetirada
-                ? f.recebida
-                : f.trabalho
-                ? null
-                : f,
-        }
-        case final vista?)
-      vista,
+    ?switch (lado) {
+      Lado.tudo => f.ehRetirada ? null : f,
+      Lado.trabalho => f.trabalho ? f : null,
+      Lado.pessoal =>
+        f.ehRetirada
+            ? f.recebida
+            : f.trabalho
+            ? null
+            : f,
+    },
 ];
 
 // O começo do código é igual em tudo o que nasceu da mesma regra.
@@ -145,6 +146,12 @@ String codigoNoMes(String codigo, DateTime mes) =>
 
 // ------------------------------ CARTÕES ------------------------------
 
+// Os dias que valiam antes de a pessoa mudar o cartão, até a fatura [ultima].
+typedef DiasAntigos = ({DateTime ultima, int fechamento, int vencimento});
+
+// O comum é fechar 7 dias antes de vencer (no Nubank, é a regra oficial).
+int fechamentoSugerido(int vencimento) => (vencimento - 8) % 30 + 1;
+
 class CartaoDeCredito implements Cadastro {
   @override
   final String codigo;
@@ -154,6 +161,8 @@ class CartaoDeCredito implements Cadastro {
   final int fechamento, vencimento; // dias do mês
   final int? limite;
   final Set<DateTime> pagas; // meses das faturas já pagas
+  // Fatura paga não se remonta: ela continua com os dias da época.
+  final List<DiasAntigos> antigos;
 
   CartaoDeCredito({
     String? codigo,
@@ -165,22 +174,82 @@ class CartaoDeCredito implements Cadastro {
     required this.vencimento,
     this.limite,
     this.pagas = const {},
+    this.antigos = const [],
   }) : codigo = codigo ?? novoCodigo();
+
+  // Os dias que valem (ou valiam) para esta fatura.
+  DiasAntigos _diasDa(DateTime fatura) =>
+      antigos.where((d) => !fatura.isAfter(d.ultima)).firstOrNull ??
+      (ultima: fatura, fechamento: fechamento, vencimento: vencimento);
 
   // A fatura leva o nome do mês em que VENCE. Se o vencimento cai antes do
   // fechamento (fecha 25, vence 5), ela vence no mês seguinte.
-  int get _atraso => vencimento > fechamento ? 0 : 1;
+  static int _atraso(DiasAntigos d) => d.vencimento > d.fechamento ? 0 : 1;
 
-  DateTime vencimentoDa(DateTime fatura) => diaNoMes(fatura, vencimento);
-  DateTime fechamentoDa(DateTime fatura) =>
-      diaNoMes(somarMeses(fatura, -_atraso), fechamento);
+  DateTime vencimentoDa(DateTime fatura) =>
+      diaNoMes(fatura, _diasDa(fatura).vencimento);
+  DateTime fechamentoDa(DateTime fatura) {
+    final dias = _diasDa(fatura);
+    return diaNoMes(somarMeses(fatura, -_atraso(dias)), dias.fechamento);
+  }
 
   // Compra no dia do fechamento já vai para a próxima.
   DateTime faturaDe(DateTime compra) {
     final mes = mesDe(compra);
-    final fechou = compra.day >= diaNoMes(mes, fechamento).day;
-    return somarMeses(mes, _atraso + (fechou ? 1 : 0));
+    DateTime? fechada; // a última com dias antigos: nela não entra mais nada
+    DateTime com(DiasAntigos d) {
+      final fechou = compra.day >= diaNoMes(mes, d.fechamento).day;
+      final fatura = somarMeses(mes, _atraso(d) + (fechou ? 1 : 0));
+      return fechada == null || fatura.isAfter(fechada)
+          ? fatura
+          : somarMeses(fechada, 1);
+    }
+
+    for (final d in antigos) {
+      final fatura = com(d);
+      if (!fatura.isAfter(d.ultima)) return fatura;
+      fechada = d.ultima;
+    }
+    return com((ultima: mes, fechamento: fechamento, vencimento: vencimento));
   }
+
+  // Mudar os dias vale da próxima fatura em diante. O que já foi pago fica
+  // como estava, senão uma fatura paga voltaria como atrasada.
+  CartaoDeCredito comDias({required int fechamento, required int vencimento}) {
+    if (fechamento == this.fechamento && vencimento == this.vencimento) {
+      return this;
+    }
+    final paga = pagas.fold<DateTime?>(
+      null,
+      (a, b) => a == null || b.isAfter(a) ? b : a,
+    );
+    final jaGuardada =
+        paga == null ||
+        antigos.isNotEmpty && !paga.isAfter(antigos.last.ultima);
+    return CartaoDeCredito.deMapa({
+      ...paraMapa(),
+      'fechamento': fechamento,
+      'vencimento': vencimento,
+      'diasAntigos': _escreverDias([
+        ...antigos,
+        if (!jaGuardada)
+          (
+            ultima: paga,
+            fechamento: this.fechamento,
+            vencimento: this.vencimento,
+          ),
+      ]),
+    });
+  }
+
+  static List<Map<String, dynamic>> _escreverDias(List<DiasAntigos> dias) => [
+    for (final d in dias)
+      {
+        'ultima': diaIso(d.ultima),
+        'fechamento': d.fechamento,
+        'vencimento': d.vencimento,
+      },
+  ];
 
   CartaoDeCredito comPagas(Set<DateTime> pagas) => CartaoDeCredito.deMapa({
     ...paraMapa(),
@@ -198,6 +267,7 @@ class CartaoDeCredito implements Cadastro {
     'vencimento': vencimento,
     'limite': limite == null ? null : limite! / 100,
     'faturasPagas': [for (final mes in pagas) diaIso(mes)],
+    if (antigos.isNotEmpty) 'diasAntigos': _escreverDias(antigos),
   };
 
   factory CartaoDeCredito.deMapa(Map<String, dynamic> m) => CartaoDeCredito(
@@ -210,6 +280,14 @@ class CartaoDeCredito implements Cadastro {
     vencimento: m['vencimento'] as int,
     limite: m['limite'] == null ? null : emCentavos(m['limite'] as num),
     pagas: _lerMeses(m['faturasPagas']).toSet(),
+    antigos: [
+      for (final d in (m['diasAntigos'] as List? ?? []).cast<Map>())
+        (
+          ultima: DateTime.parse(d['ultima'] as String),
+          fechamento: d['fechamento'] as int,
+          vencimento: d['vencimento'] as int,
+        ),
+    ],
   );
 }
 
@@ -224,6 +302,8 @@ class Fatura {
   DateTime get vencimento => cartao.vencimentoDa(mes);
   DateTime get fechamento => cartao.fechamentoDa(mes);
   bool fechada(DateTime hoje) => !soDia(hoje).isBefore(fechamento);
+  bool vencida(DateTime hoje) =>
+      total > 0 && !paga && vencimento.isBefore(soDia(hoje));
 }
 
 // ------------------------------- METAS -------------------------------
@@ -539,6 +619,24 @@ class Panorama {
     });
   }
 
+  // O que falta pagar: tudo o que atrasou e o que vence até daqui a [dias].
+  // Perto do fim do mês, a conta do dia 1º também está chegando.
+  List<Compromisso> aPagar({int dias = 3}) {
+    final limite = DateTime(hoje.year, hoje.month, hoje.day + dias);
+    final atual = mesDe(hoje), seguinte = mesDe(limite);
+    return [
+          ...compromissos(atual),
+          if (seguinte != atual) ...compromissos(seguinte),
+        ]
+        .where((c) => !c.pago && !c.ehEntrada && !c.vencimento.isAfter(limite))
+        .toList();
+  }
+
+  // O que já devia ter caído e não foi marcado como recebido.
+  List<Compromisso> get entradasVencidas => compromissos(mesDe(hoje))
+      .where((c) => c.ehEntrada && !c.pago && !c.vencimento.isAfter(hoje))
+      .toList();
+
   Compromisso _daFixa(Fixa f, DateTime mes) {
     final feito = _porCodigo[f.codigoEm(mes)];
     return Compromisso(
@@ -561,16 +659,93 @@ class Panorama {
         faturas().where((f) => f.paga).fold(0, (s, f) => s + f.total);
   }
 
-  // O que entrou e saiu do bolso no mês. Compra no cartão pesa no mês em que a
-  // fatura vence, e estorno diminui a fatura: não é dinheiro que entrou.
-  ({int entrou, int saiu}) movimento(DateTime mes) {
-    final fora = doMes(lista.where((t) => !_noCartao(t)), mes);
-    return (
-      entrou: somar(fora, entrada: true),
-      saiu:
-          somar(fora, entrada: false) +
-          faturas().where((f) => f.mes == mes).fold(0, (s, f) => s + f.total),
-    );
+  // ---------------------------- O MÊS --------------------------------
+  // O único jeito de somar o mês, para todas as telas. Compra no cartão pesa
+  // no mês em que a fatura vence, e estorno diminui a fatura: não é dinheiro
+  // que entrou.
+
+  late final _reais = faturas();
+  late final Map<String, DateTime> _mesDaFatura = {
+    for (final f in _reais)
+      for (final t in f.itens) t.codigo: f.mes,
+  };
+  DateTime mesQuePesa(Transacao t) => _mesDaFatura[t.codigo] ?? mesDe(t.data);
+
+  late final Map<DateTime, List<Transacao>> _porMes = () {
+    final meses = <DateTime, List<Transacao>>{};
+    for (final t in lista) {
+      if (t.descricao != nomeDoAcerto) (meses[mesQuePesa(t)] ??= []).add(t);
+    }
+    return meses;
+  }();
+
+  // Até onde há algo marcado: a compra de hoje pode vencer daqui a dois meses.
+  DateTime get ultimoMes =>
+      _porMes.keys.fold(mesDe(hoje), (a, b) => b.isAfter(a) ? b : a);
+
+  // Tudo o que conta no mês, com as entradas, do mais novo para o mais velho.
+  List<Transacao> doMesQuePesa(DateTime mes) => _porMes[mes] ?? const [];
+
+  // O que forma o "Saiu". Aqui, entrada é estorno: diminui.
+  List<Transacao> gastosDoMes(DateTime mes) => [
+    for (final t in doMesQuePesa(mes))
+      if (!t.ehEntrada || _noCartao(t)) t,
+  ];
+
+  ({int entrou, int saiu}) movimento(DateTime mes) => (
+    entrou: somar(doMesQuePesa(mes).where((t) => !_noCartao(t)), entrada: true),
+    saiu: -saldo(gastosDoMes(mes)),
+  );
+
+  Map<String, int> _categoriasDe(DateTime mes) {
+    final totais = <String, int>{};
+    for (final t in gastosDoMes(mes)) {
+      totais[t.categoria] = (totais[t.categoria] ?? 0) - t.comSinal;
+    }
+    return totais;
+  }
+
+  // Da maior para a menor. O estorno sai da categoria dele.
+  List<MapEntry<String, int>> porCategoria(DateTime mes) => [
+    for (final c in _categoriasDe(mes).entries)
+      if (c.value > 0) c,
+  ]..sort((a, b) => b.value.compareTo(a.value));
+
+  // Estorno sem gasto na mesma categoria: é a diferença entre as fatias e o
+  // "Saiu".
+  int devolvido(DateTime mes) =>
+      _categoriasDe(mes).values.fold(0, (s, v) => v < 0 ? s - v : s);
+
+  int gastoDe(String categoria, DateTime mes) =>
+      max(0, _categoriasDe(mes)[categoria] ?? 0);
+
+  // O gasto médio da categoria nos últimos três meses completos que têm
+  // lançamento. Null sem nenhum: não há costume para contar.
+  int? costume(String categoria) {
+    final atual = mesDe(hoje);
+    final meses = [
+      for (var i = 1; i <= 3; i++)
+        if (gastosDoMes(somarMeses(atual, -i)).isNotEmpty)
+          somarMeses(atual, -i),
+    ];
+    if (meses.isEmpty) return null;
+    return meses.fold(0, (s, m) => s + gastoDe(categoria, m)) ~/ meses.length;
+  }
+
+  // Quanto já tinha pesado ao fim de cada dia, até hoje se for o mês atual. O
+  // que ela já devia quando o mês começou (a fatura do mês passado, a parcela
+  // de uma compra antiga) está lá desde o dia 1º.
+  List<int> acumulado(DateTime mes) {
+    final dias = mes == mesDe(hoje) ? hoje.day : diasNoMes(mes);
+    final porDia = List.filled(dias, 0);
+    for (final t in gastosDoMes(mes)) {
+      final antigo = mesDe(t.data) != mes || (t.parcela?.numero ?? 1) > 1;
+      porDia[antigo ? 0 : min(t.data.day, dias) - 1] -= t.comSinal;
+    }
+    for (var i = 1; i < dias; i++) {
+      porDia[i] += porDia[i - 1];
+    }
+    return porDia;
   }
 
   // Mês a mês, do atual em diante, supondo que tudo seja pago em dia.

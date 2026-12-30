@@ -8,6 +8,7 @@ import 'avisos.dart';
 import 'bancos.dart';
 import 'carteira.dart';
 import 'componentes.dart';
+import 'folha_privacidade.dart';
 import 'extrato.dart';
 import 'folha_fixa.dart' show EscolhaDePagamento;
 import 'folha_trabalho.dart' show PilulaDoLado;
@@ -36,7 +37,9 @@ class _FolhaChegadasState extends State<FolhaChegadas> {
   final Map<String, String> _categorias = {};
   final Map<String, String?> _cartoes = {};
   final Map<String, bool> _doTrabalho = {};
+  final Map<String, ContaDoMes?> _contas = {};
   String? _aberto;
+  String? _faltaCartao; // tentou lançar sem dizer o cartão
 
   @override
   Widget build(BuildContext context) => Folha(
@@ -137,6 +140,48 @@ class _FolhaChegadasState extends State<FolhaChegadas> {
           'Ligue na próxima tela',
           'Toque em "Fold: gastos do banco" e permita. Se aparecer "configuração restrita", abra Configurações, Apps, Fold, toque nos três pontos e em "Permitir configurações restritas".',
         ),
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: cores.relevo,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: cores.tinta, width: 1.5),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Antes de dar o acesso',
+                style: letra(context, 16, peso: 800),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'O Fold vai ler as notificações dos aplicativos de banco para anotar seus gastos, mesmo com o app fechado. O texto do aviso fica só neste celular e não vai para a internet. Se você tiver conta no Fold, vai para ela apenas o que virar lançamento. Dá para desligar quando quiser, no mesmo lugar.',
+                style: letra(context, 15, peso: 500).copyWith(height: 1.45),
+              ),
+              const SizedBox(height: 4),
+              Toque(
+                aoTocar: () =>
+                    subirPorCima<void>(context, const FolhaPrivacidade()),
+                rotulo: nomeDaPrivacidade,
+                raio: 24,
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    nomeDaPrivacidade,
+                    style: letra(
+                      context,
+                      15,
+                      peso: 700,
+                    ).copyWith(decoration: TextDecoration.underline),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
         BotaoPrincipal('Dar acesso', aoTocar: avisos.pedirAcesso),
         const SizedBox(height: 8),
         BotaoPrincipal(
@@ -167,10 +212,13 @@ class _FolhaChegadasState extends State<FolhaChegadas> {
   Widget _lista() {
     final itens = conferirChegadas(
       widget.avisos.chegadas,
-      widget.carteira.tudo(DateTime.now()),
+      widget.carteira.tudo(relogio()),
     );
     for (final i in itens) {
       final codigo = i.chegada.linha.codigo;
+      if (i.item.faltaConta && _contas.containsKey(codigo)) {
+        i.item.escolherConta(_contas[codigo]);
+      }
       i.item.categoria = _categorias[codigo] ?? i.item.categoria;
       i.item.trabalho = _doTrabalho[codigo] ?? i.item.trabalho;
       if (_cartoes.containsKey(codigo)) {
@@ -182,7 +230,11 @@ class _FolhaChegadasState extends State<FolhaChegadas> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final i in itens) _linha(i),
+        for (final i in itens)
+          _linha(i, {
+            for (final outro in itens)
+              if (outro.item.conta case final c?) c.fixa.codigoEm(c.mes),
+          }),
         const SizedBox(height: 4),
         if (widget.avisos.disponivel) _sozinho(),
         const SizedBox(height: 12),
@@ -204,7 +256,7 @@ class _FolhaChegadasState extends State<FolhaChegadas> {
     if (ultimos) Navigator.pop(context);
   }
 
-  Widget _linha(ChegadaConferida i) {
+  Widget _linha(ChegadaConferida i, Set<String> ocupadas) {
     final cores = Cores.de(context);
     final l = i.chegada.linha;
     final cartoes = widget.carteira.cartoes;
@@ -219,8 +271,12 @@ class _FolhaChegadasState extends State<FolhaChegadas> {
               : marcaDoBanco(i.chegada.banco!),
           titulo: l.descricao,
           detalhe: [
-            if (duvida)
+            if (i.item.motivo == Motivo.guardado)
+              'Dinheiro guardado'
+            else if (duvida)
               'Parece já lançado'
+            else if (i.item.faltaConta)
+              'Qual conta?'
             else if (i.item.fixa != null)
               'Dá baixa em ${i.item.fixa!.descricao}'
             else
@@ -232,7 +288,9 @@ class _FolhaChegadasState extends State<FolhaChegadas> {
             else if (i.semCartao)
               'qual cartão?',
           ].join(' · '),
-          corDoDetalhe: duvida || i.semCartao ? cores.gasto : null,
+          corDoDetalhe: duvida || i.semCartao || i.item.faltaConta
+              ? cores.gasto
+              : null,
           valor: '${l.ehEntrada ? '+ ' : ''}${formatarDinheiro(l.centavos)}',
           corDoValor: l.ehEntrada ? cores.entrada : null,
           aoTocar: () => setState(() => _aberto = aberto ? null : l.codigo),
@@ -240,13 +298,24 @@ class _FolhaChegadasState extends State<FolhaChegadas> {
             Icons.check_rounded,
             'Lançar ${l.descricao}',
             // Sem saber o cartão, pergunta antes de lançar.
-            () => i.semCartao && cartoes.isNotEmpty && !aberto
+            () => i.item.faltaConta
                 ? setState(() => _aberto = l.codigo)
+                : i.semCartao && cartoes.isNotEmpty
+                ? setState(() => _aberto = _faltaCartao = l.codigo)
                 : _lancar([i]),
             cor: cores.entrada,
           ),
         ),
         if (aberto) ...[
+          if (!duvida && i.item.candidatas.isNotEmpty)
+            QualConta(
+              i.item,
+              ocupadas: ocupadas,
+              aoEscolher: (c) => setState(() {
+                _contas[l.codigo] = c;
+                _categorias.remove(l.codigo);
+              }),
+            ),
           ChipsDeCategoria(
             opcoes: widget.carteira.categorias(entrada: l.ehEntrada),
             atual: i.item.categoria,
@@ -257,13 +326,15 @@ class _FolhaChegadasState extends State<FolhaChegadas> {
             EscolhaDePagamento(
               cartoes: cartoes,
               atual: i.cartao,
+              escolheu: !i.semCartao,
+              falta: i.semCartao && _faltaCartao == l.codigo,
               aoEscolher: (c) => setState(() => _cartoes[l.codigo] = c),
             ),
           ],
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
-            runSpacing: 8,
+            runSpacing: 0, // a pílula já traz a folga do toque
             alignment: WrapAlignment.center,
             children: [
               if (widget.carteira.temTrabalho)

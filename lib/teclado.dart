@@ -4,6 +4,7 @@
 // =====================================================================
 
 import 'dart:math';
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'componentes.dart';
@@ -113,10 +114,19 @@ mixin PedeNome<T extends StatefulWidget> on DigitaValor<T> {
     child: focoDoNome.hasFocus && MediaQuery.viewInsetsOf(context).bottom > 0
         ? const SizedBox(width: double.infinity, height: 12)
         : Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-            child: AnimatedSwitcher(
-              duration: duracao(context, 180),
-              child: filho,
+            padding: EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: telaBaixa(context) ? 4 : 12,
+            ),
+            // Nenhuma escolha é mais baixa que o teclado: a folha não pula.
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: 4 * alturaDaTecla(context),
+              ),
+              child: AnimatedSwitcher(
+                duration: duracao(context, 180),
+                child: filho,
+              ),
             ),
           ),
   );
@@ -255,22 +265,29 @@ class _ChipsDeCategoriaState extends State<ChipsDeCategoria> {
   @override
   Widget build(BuildContext context) => SizedBox(
     height: 44,
-    child: SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Row(
-        spacing: 8,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final nome in widget.opcoes) _chip(nome),
-          if (widget.aoCriar != null)
-            Pilula(
-              'Nova',
-              rotulo: 'Criar categoria',
-              icone: Icons.add_rounded,
-              aoTocar: widget.aoCriar!,
-            ),
-        ],
+    // No computador, arrastar com o mouse também rola a fila.
+    child: ScrollConfiguration(
+      behavior: ScrollConfiguration.of(
+        context,
+      ).copyWith(dragDevices: PointerDeviceKind.values.toSet()),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(
+          spacing: 8,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final nome in widget.opcoes) _chip(nome),
+            if (widget.aoCriar != null)
+              Pilula(
+                'Nova',
+                rotulo: 'Criar categoria',
+                icone: Icons.add_rounded,
+                alta: true,
+                aoTocar: widget.aoCriar!,
+              ),
+          ],
+        ),
       ),
     ),
   );
@@ -291,8 +308,8 @@ class _ChipsDeCategoriaState extends State<ChipsDeCategoria> {
           color: marcada ? corDe(nome).withValues(alpha: 0.2) : cores.relevo,
           borderRadius: BorderRadius.circular(22),
           border: Border.all(
-            width: 1.5,
-            color: marcada ? corDe(nome) : corDe(nome).withValues(alpha: 0),
+            width: marcada ? 1.5 : 1,
+            color: marcada ? corDe(nome) : cores.contorno,
           ),
         ),
         child: Row(
@@ -314,6 +331,10 @@ class _ChipsDeCategoriaState extends State<ChipsDeCategoria> {
   }
 }
 
+// Em celular baixo as teclas cedem um pouco, para tudo caber sem rolar.
+bool telaBaixa(BuildContext context) => MediaQuery.sizeOf(context).height < 700;
+double alturaDaTecla(BuildContext context) => telaBaixa(context) ? 44 : 54;
+
 class Teclado extends StatelessWidget {
   final ValueChanged<String> aoDigitar;
   final VoidCallback aoVoltar, aoLimpar;
@@ -334,7 +355,7 @@ class Teclado extends StatelessWidget {
         rotulo: nome == '⌫' ? 'Apagar algarismo' : nome,
         escala: 0.85,
         child: SizedBox(
-          height: 54,
+          height: alturaDaTecla(context),
           child: Center(
             child: nome == '⌫'
                 ? Icon(Icons.backspace_rounded, size: 22, color: cores.tinta)

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'componentes.dart';
 import 'teclado.dart';
 import 'tema.dart';
+import 'transacao.dart' show formatarDinheiro;
 
 // O que a folha devolve; centavos null tira o limite.
 typedef Limite = ({String categoria, int? centavos});
@@ -14,11 +15,13 @@ class FolhaLimite extends StatefulWidget {
   final Map<String, int> limites;
   final List<String> categorias;
   final String? categoria; // null para escolher uma nova
+  final int? Function(String categoria) costume; // gasto médio por mês
   const FolhaLimite({
     super.key,
     required this.limites,
     required this.categorias,
     this.categoria,
+    required this.costume,
   });
 
   @override
@@ -49,6 +52,7 @@ class _FolhaLimiteState extends State<FolhaLimite> with DigitaValor {
       autofocus: true,
       onKeyEvent: tecla,
       child: Folha(
+        rodape: BotaoPrincipal('Salvar limite', aoTocar: _salvar),
         child: Column(
           children: [
             TopoDaFolha(
@@ -74,6 +78,15 @@ class _FolhaLimiteState extends State<FolhaLimite> with DigitaValor {
             ),
             const SizedBox(height: 20),
             ValorGrande(centavos: centavos, erros: erros),
+            if (widget.costume(_categoria) case final media? when media > 0)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Text(
+                  'Você costuma gastar ${formatarDinheiro(media)} por mês',
+                  textAlign: TextAlign.center,
+                  style: letra(context, 14, suave: true),
+                ),
+              ),
             const SizedBox(height: 12),
             ChipsDeCategoria(
               opcoes: widget.categoria == null ? _livres : [_categoria],
@@ -87,10 +100,6 @@ class _FolhaLimiteState extends State<FolhaLimite> with DigitaValor {
                 aoVoltar: voltar,
                 aoLimpar: () => voltar(tudo: true),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: BotaoPrincipal('Salvar limite', aoTocar: _salvar),
             ),
           ],
         ),

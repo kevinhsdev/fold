@@ -20,11 +20,15 @@ class MeuApp extends StatelessWidget {
   // flutter run --dart-define=FOLD_API=http://localhost:8080
   // Sem ele, o app nem mostra o botão de conta.
   final String api;
+  // O servidor já manda e-mail? Sem isso, "Esqueci a senha" prometeria um
+  // código que nunca chega: --dart-define=FOLD_EMAIL=true
+  final bool mandaEmail;
   final http.Client? cliente; // os testes trocam por um servidor de mentira
   final EscolherArquivo escolherArquivo;
   const MeuApp({
     super.key,
     this.api = const String.fromEnvironment('FOLD_API'),
+    this.mandaEmail = const bool.fromEnvironment('FOLD_EMAIL'),
     this.cliente,
     this.escolherArquivo = escolherExtrato,
   });
@@ -41,6 +45,7 @@ class MeuApp extends StatelessWidget {
       home: Abertura(
         child: Casca(
           api: api,
+          mandaEmail: mandaEmail,
           cliente: cliente,
           escolherArquivo: escolherArquivo,
         ),

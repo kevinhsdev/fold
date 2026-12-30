@@ -6,21 +6,16 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'componentes.dart';
+import 'planejamento.dart';
 import 'tema.dart';
 import 'transacao.dart';
 
 // Gasto acumulado do mês contra o mês anterior (tracejado).
 // Arraste o dedo (ou passe o mouse) para ver quanto era em cada dia.
 class CartaoRitmo extends StatefulWidget {
-  final List<Transacao> lista;
+  final Panorama panorama;
   final DateTime mes;
-  final DateTime hoje;
-  const CartaoRitmo({
-    super.key,
-    required this.lista,
-    required this.mes,
-    required this.hoje,
-  });
+  const CartaoRitmo(this.panorama, {super.key, required this.mes});
 
   @override
   State<CartaoRitmo> createState() => _CartaoRitmoState();
@@ -38,19 +33,11 @@ class _CartaoRitmoState extends State<CartaoRitmo> {
   @override
   Widget build(BuildContext context) {
     final cores = Cores.de(context);
-    final (:lista, :mes, :hoje) = (
-      lista: widget.lista,
-      mes: widget.mes,
-      hoje: widget.hoje,
-    );
+    final mes = widget.mes;
     final anterior = somarMeses(mes, -1);
-    final ultimoDia = mes == mesDe(hoje) ? hoje.day : diasNoMes(mes);
-    final atual = gastoAcumulado(lista, mes, ateDia: ultimoDia);
-    final passado = gastoAcumulado(
-      lista,
-      anterior,
-      ateDia: diasNoMes(anterior),
-    );
+    final atual = widget.panorama.acumulado(mes);
+    final passado = widget.panorama.acumulado(anterior);
+    final ultimoDia = atual.length;
 
     final dia = min(_dia ?? ultimoDia, ultimoDia);
     final valor = atual[dia - 1];
@@ -73,7 +60,8 @@ class _CartaoRitmoState extends State<CartaoRitmo> {
 
     void soltar() => setState(() => _dia = null);
 
-    return Cartao(
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -282,14 +270,8 @@ class _Ritmo extends CustomPainter {
 // Rosca dos gastos por categoria.
 class Rosca extends StatelessWidget {
   final List<MapEntry<String, int>> partes;
-  final String? marcada;
   final Widget centro;
-  const Rosca({
-    super.key,
-    required this.partes,
-    required this.marcada,
-    required this.centro,
-  });
+  const Rosca({super.key, required this.partes, required this.centro});
 
   @override
   Widget build(BuildContext context) => SizedBox.square(
@@ -299,7 +281,7 @@ class Rosca extends StatelessWidget {
       duration: duracao(context, 700),
       curve: curvaSaida,
       builder: (context, t, filho) => CustomPaint(
-        painter: _Rosca(partes, marcada, t),
+        painter: _Rosca(partes, t),
         child: Center(child: filho),
       ),
       child: Padding(padding: const EdgeInsets.all(36), child: centro),
@@ -309,9 +291,8 @@ class Rosca extends StatelessWidget {
 
 class _Rosca extends CustomPainter {
   final List<MapEntry<String, int>> partes;
-  final String? marcada;
   final double t;
-  _Rosca(this.partes, this.marcada, this.t);
+  _Rosca(this.partes, this.t);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -322,14 +303,13 @@ class _Rosca extends CustomPainter {
     var inicio = -pi / 2;
     for (final p in partes) {
       final fatia = p.value / total * 2 * pi * t;
-      final apagada = marcada != null && marcada != p.key;
       canvas.drawArc(
         area,
         inicio + folga / 2,
         max(fatia - folga, 0.01),
         false,
         Paint()
-          ..color = corDe(p.key).withValues(alpha: apagada ? 0.25 : 1)
+          ..color = corDe(p.key)
           ..style = PaintingStyle.stroke
           ..strokeWidth = grossura,
       );
@@ -343,15 +323,13 @@ class _Rosca extends CustomPainter {
 
 // Entradas e gastos dos últimos seis meses. Tocar num mês abre ele.
 class BarrasDosMeses extends StatelessWidget {
-  final List<Transacao> lista;
+  final Panorama panorama;
   final DateTime mes;
-  final DateTime hoje;
   final ValueChanged<DateTime> aoEscolher;
-  const BarrasDosMeses({
+  const BarrasDosMeses(
+    this.panorama, {
     super.key,
-    required this.lista,
     required this.mes,
-    required this.hoje,
     required this.aoEscolher,
   });
 
@@ -361,13 +339,9 @@ class BarrasDosMeses extends StatelessWidget {
     final meses = [
       for (var i = 5; i >= 0; i--)
         (() {
-          final m = somarMeses(mesDe(hoje), -i);
-          final itens = doMes(lista, m);
-          return (
-            mes: m,
-            entrou: somar(itens, entrada: true),
-            saiu: somar(itens, entrada: false),
-          );
+          final m = somarMeses(mesDe(panorama.hoje), -i);
+          final (:entrou, :saiu) = panorama.movimento(m);
+          return (mes: m, entrou: entrou, saiu: saiu);
         })(),
     ];
     final maior = meses.fold(1, (a, m) => max(a, max(m.entrou, m.saiu)));
@@ -436,4 +410,159 @@ class BarrasDosMeses extends StatelessWidget {
       ],
     );
   }
+}
+
+// Com quanto a pessoa termina cada um dos próximos meses. Arraste o dedo (ou
+// passe o mouse) para ver um mês.
+class LinhaDosMeses extends StatefulWidget {
+  final List<({DateTime mes, int sobra})> meses;
+  const LinhaDosMeses(this.meses, {super.key});
+
+  @override
+  State<LinhaDosMeses> createState() => _LinhaDosMesesState();
+}
+
+class _LinhaDosMesesState extends State<LinhaDosMeses> {
+  int? _qual; // mês sob o dedo
+
+  @override
+  Widget build(BuildContext context) {
+    final cores = Cores.de(context);
+    final meses = widget.meses;
+    final n = _qual ?? meses.length - 1;
+    final m = meses[n];
+
+    void apontar(double x, double largura) {
+      final novo = (x / largura * (meses.length - 1)).round().clamp(
+        0,
+        meses.length - 1,
+      );
+      if (novo == _qual) return;
+      HapticFeedback.selectionClick();
+      setState(() => _qual = novo);
+    }
+
+    void soltar() => setState(() => _qual = null);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'No fim de ${nomeDoMes(m.mes)}${m.mes.year == meses.first.mes.year ? '' : ' de ${m.mes.year}'}',
+          style: letra(context, 13, suave: true),
+        ),
+        const SizedBox(height: 2),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            formatarDinheiro(m.sobra),
+            style: letra(
+              context,
+              24,
+              peso: 800,
+              cor: m.sobra < 0 ? cores.gasto : null,
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        LayoutBuilder(
+          builder: (context, caixa) => Semantics(
+            label: [
+              'Com quanto você termina cada mês',
+              for (final x in meses)
+                '${nomeDoMes(x.mes)}: ${formatarDinheiro(x.sobra)}',
+            ].join('. '),
+            child: MouseRegion(
+              onHover: (e) => apontar(e.localPosition.dx, caixa.maxWidth),
+              onExit: (_) => soltar(),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (e) => apontar(e.localPosition.dx, caixa.maxWidth),
+                onHorizontalDragUpdate: (e) =>
+                    apontar(e.localPosition.dx, caixa.maxWidth),
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0, end: 1),
+                  duration: duracao(context, 700),
+                  curve: curvaSaida,
+                  builder: (context, t, _) => CustomPaint(
+                    size: Size(caixa.maxWidth, 112),
+                    painter: _Meses(
+                      [for (final x in meses) x.sobra],
+                      n,
+                      t,
+                      cores,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        ExcludeSemantics(
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              for (final i in [0, meses.length ~/ 2, meses.length - 1])
+                Text(
+                  '${mesCurto(meses[i].mes)} ${meses[i].mes.year % 100}',
+                  style: letra(context, 12, suave: true),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Meses extends CustomPainter {
+  final List<int> v;
+  final int qual;
+  final double t;
+  final Cores cores;
+  _Meses(this.v, this.qual, this.t, this.cores);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // O zero sempre aparece: é ele que diz se falta dinheiro.
+    final alto = max(0, v.reduce(max)), baixo = min(0, v.reduce(min));
+    final faixa = max(1, alto - baixo);
+    double y(num valor) => 8 + (size.height - 16) * (alto - valor) / faixa;
+    Offset ponto(int i) =>
+        Offset(i / (v.length - 1) * (size.width - 12) + 6, y(v[i]));
+    canvas.drawLine(
+      Offset(0, y(0)),
+      Offset(size.width, y(0)),
+      Paint()
+        ..color = cores.tintaSuave.withValues(alpha: 0.5)
+        ..strokeWidth = 1,
+    );
+    canvas.save();
+    canvas.clipRect(Rect.fromLTRB(-4, -8, size.width * t + 4, size.height + 8));
+    // Retas: entre um mês e outro não há o que inventar.
+    for (var i = 0; i < v.length - 1; i++) {
+      canvas.drawLine(
+        ponto(i),
+        ponto(i + 1),
+        Paint()
+          ..color = v[i + 1] < 0 ? cores.gasto : cores.entrada
+          ..strokeWidth = 3
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+    canvas.restore();
+    if (t > 0.95) {
+      final alvo = ponto(qual);
+      canvas.drawCircle(alvo, 8, Paint()..color = cores.superficie);
+      canvas.drawCircle(
+        alvo,
+        5,
+        Paint()..color = v[qual] < 0 ? cores.gasto : cores.entrada,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Meses antigo) => true;
 }

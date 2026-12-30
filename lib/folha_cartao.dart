@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'bancos.dart';
 import 'carteira.dart';
 import 'componentes.dart';
+import 'folha_cobrar.dart';
 import 'folha_fixa.dart' show EscolhaDeDia;
 import 'planejamento.dart';
 import 'teclado.dart';
@@ -27,8 +28,12 @@ class _FolhaCartaoState extends State<FolhaCartao> with DigitaValor, PedeNome {
   late int _cor =
       widget.editar?.cor ??
       widget.carteira.cartoes.length % coresDosCartoes.length;
-  late int _fechamento = widget.editar?.fechamento ?? 3;
-  late int _vencimento = widget.editar?.vencimento ?? 10;
+  // Cartão novo não tem dia inventado: data errada põe a compra na fatura
+  // errada, sem ninguém perceber.
+  late int? _fechamento = widget.editar?.fechamento;
+  late int? _vencimento = widget.editar?.vencimento;
+  late bool _escolheuFechamento = widget.editar != null;
+  bool _faltaDia = false;
   late String? _banco = widget.editar?.banco;
   late String? _bandeira = widget.editar?.bandeira;
   // Cartão novo começa pelo banco: ele já traz a cor, a marca e o nome.
@@ -56,22 +61,45 @@ class _FolhaCartaoState extends State<FolhaCartao> with DigitaValor, PedeNome {
     }
     _banco = chave;
     _bandeira ??= bancos[chave]?.bandeira;
+    _painel = _vencimento == null ? _Painel.vencimento : _Painel.teclado;
+  });
+
+  // Que dia vence diz quando fecha, até a pessoa corrigir.
+  void _escolherVencimento(int dia) => setState(() {
+    _vencimento = dia;
+    if (!_escolheuFechamento) _fechamento = fechamentoSugerido(dia);
+    _faltaDia = false;
     _painel = _Painel.teclado;
   });
 
-  CartaoDeCredito get _cartao => CartaoDeCredito(
-    codigo: widget.editar?.codigo,
-    nome: nome.text.trim(),
-    banco: _banco,
-    bandeira: _bandeira,
-    cor: _cor,
-    fechamento: _fechamento,
-    vencimento: _vencimento,
-    limite: centavos == 0 ? null : centavos,
-    pagas: widget.editar?.pagas ?? const {},
-  );
+  CartaoDeCredito get _cartao {
+    final (fechamento, vencimento) = (_fechamento ?? 0, _vencimento ?? 0);
+    final antes = widget.editar?.comDias(
+      fechamento: fechamento,
+      vencimento: vencimento,
+    );
+    return CartaoDeCredito(
+      codigo: antes?.codigo,
+      nome: nome.text.trim(),
+      banco: _banco,
+      bandeira: _bandeira,
+      cor: _cor,
+      fechamento: fechamento,
+      vencimento: vencimento,
+      limite: centavos == 0 ? null : centavos,
+      pagas: antes?.pagas ?? const {},
+      antigos: antes?.antigos ?? const [],
+    );
+  }
 
   void _salvar() {
+    if (_vencimento == null || _fechamento == null) {
+      focoDoNome.unfocus();
+      return setState(() {
+        _faltaDia = true;
+        _painel = _Painel.vencimento;
+      });
+    }
     if (!conferirNome()) return;
     widget.carteira.guardarCartao(_cartao);
     Navigator.pop(context);
@@ -83,6 +111,18 @@ class _FolhaCartaoState extends State<FolhaCartao> with DigitaValor, PedeNome {
     Navigator.pop(context);
   }
 
+  String? get _explicarDias {
+    if (_vencimento == null) {
+      return _faltaDia
+          ? 'Escolha o dia em que a fatura vence para salvar'
+          : 'Escolha o dia em que a fatura vence. Está na fatura e no app do banco.';
+    }
+    if (_escolheuFechamento) return null;
+    return _banco == 'nubank'
+        ? 'No Nubank, a fatura fecha 7 dias antes de vencer.'
+        : 'Sugeri fechar 7 dias antes de vencer. Confira no app do banco: é esse dia que decide em qual fatura a compra cai.';
+  }
+
   @override
   Widget build(BuildContext context) {
     final cores = Cores.de(context);
@@ -90,6 +130,13 @@ class _FolhaCartaoState extends State<FolhaCartao> with DigitaValor, PedeNome {
       autofocus: true,
       onKeyEvent: tecla,
       child: Folha(
+        rodape: _painel == _Painel.banco
+            ? null
+            : BotaoPrincipal(
+                'Salvar cartão',
+                rotulo: 'Salvar',
+                aoTocar: _salvar,
+              ),
         child: Column(
           children: [
             TopoDaFolha(
@@ -119,15 +166,19 @@ class _FolhaCartaoState extends State<FolhaCartao> with DigitaValor, PedeNome {
                 ),
               ),
             const SizedBox(height: 14),
-            if (_painel == _Painel.banco)
-              _EscolhaDeBanco(atual: _banco, aoEscolher: _escolherBanco)
-            else ...[
+            if (_painel == _Painel.banco) ...[
+              _EscolhaDeBanco(atual: _banco, aoEscolher: _escolherBanco),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 16, 20, 0),
+                child: AvisoDasMarcas(),
+              ),
+            ] else ...[
               ListenableBuilder(
                 listenable: nome,
                 builder: (context, _) => SizedBox(
                   height: 128,
                   child: FittedBox(
-                    child: CartaoVisual(_cartao, hoje: DateTime.now()),
+                    child: CartaoVisual(_cartao, hoje: relogio()),
                   ),
                 ),
               ),
@@ -141,7 +192,7 @@ class _FolhaCartaoState extends State<FolhaCartao> with DigitaValor, PedeNome {
               const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
-                runSpacing: 8,
+                runSpacing: 0, // a pílula já traz a folga do toque
                 alignment: WrapAlignment.center,
                 children: [
                   Pilula(
@@ -156,17 +207,37 @@ class _FolhaCartaoState extends State<FolhaCartao> with DigitaValor, PedeNome {
                     aoTocar: () => _alternar(_Painel.bandeira),
                   ),
                   Pilula(
-                    'Fecha dia $_fechamento',
-                    aberta: _painel == _Painel.fechamento,
-                    aoTocar: () => _alternar(_Painel.fechamento),
-                  ),
-                  Pilula(
-                    'Vence dia $_vencimento',
+                    _vencimento == null
+                        ? 'Que dia vence?'
+                        : 'Vence dia $_vencimento',
                     aberta: _painel == _Painel.vencimento,
                     aoTocar: () => _alternar(_Painel.vencimento),
                   ),
+                  if (_fechamento != null)
+                    Pilula(
+                      'Fecha dia $_fechamento',
+                      aberta: _painel == _Painel.fechamento,
+                      aoTocar: () => _alternar(_Painel.fechamento),
+                    ),
                 ],
               ),
+              if (_explicarDias case final texto?)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      texto,
+                      textAlign: TextAlign.center,
+                      style: letra(
+                        context,
+                        13,
+                        suave: !_faltaDia,
+                        cor: _faltaDia ? cores.gasto : null,
+                      ).copyWith(height: 1.45),
+                    ),
+                  ),
+                ),
               if (_banco == null) ...[
                 const SizedBox(height: 14),
                 Row(
@@ -222,28 +293,18 @@ class _FolhaCartaoState extends State<FolhaCartao> with DigitaValor, PedeNome {
                   }),
                 ),
                 _Painel.fechamento => EscolhaDeDia(
-                  atual: _fechamento,
+                  atual: _fechamento ?? 0,
                   aoEscolher: (d) => setState(() {
                     _fechamento = d;
+                    _escolheuFechamento = true;
                     _painel = _Painel.teclado;
                   }),
                 ),
                 _Painel.vencimento => EscolhaDeDia(
-                  atual: _vencimento,
-                  aoEscolher: (d) => setState(() {
-                    _vencimento = d;
-                    _painel = _Painel.teclado;
-                  }),
+                  atual: _vencimento ?? 0,
+                  aoEscolher: _escolherVencimento,
                 ),
               }),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: BotaoPrincipal(
-                  'Salvar cartão',
-                  rotulo: 'Salvar',
-                  aoTocar: _salvar,
-                ),
-              ),
             ],
           ],
         ),
@@ -323,7 +384,7 @@ class FolhaDivida extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: carteira,
     builder: (context, _) {
-      final hoje = DateTime.now();
+      final hoje = relogio();
       final itens =
           dividas(
             carteira.lista,
@@ -380,9 +441,23 @@ class FolhaDivida extends StatelessWidget {
                       discreto: true,
                       aoTocar: () => Navigator.pop(context),
                     )
-                  : BotaoPrincipal(
-                      'Recebi tudo',
-                      aoTocar: () => receber(itens),
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: 8,
+                      children: [
+                        BotaoPrincipal(
+                          'Recebi tudo',
+                          aoTocar: () => receber(itens),
+                        ),
+                        BotaoPrincipal(
+                          'Cobrar',
+                          discreto: true,
+                          aoTocar: () => subirPorCima<void>(
+                            context,
+                            FolhaCobrar(nome, itens),
+                          ),
+                        ),
+                      ],
                     ),
             ),
           ],

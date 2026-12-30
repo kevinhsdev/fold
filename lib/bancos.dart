@@ -9,6 +9,17 @@ import 'planejamento.dart';
 import 'tema.dart';
 import 'transacao.dart';
 
+class AvisoDasMarcas extends StatelessWidget {
+  const AvisoDasMarcas({super.key});
+
+  @override
+  Widget build(BuildContext context) => Text(
+    'As marcas dos bancos e das bandeiras são dos donos delas e só servem para você achar o seu cartão. O Fold não é de nenhum banco nem tem vínculo com eles.',
+    textAlign: TextAlign.center,
+    style: letra(context, 13, peso: 500, suave: true).copyWith(height: 1.45),
+  );
+}
+
 // [claro] fica no alto à direita e [escuro] embaixo à esquerda, onde o texto
 // passa. [bandeira] é só a sugestão inicial: a pessoa troca.
 typedef Banco = ({
@@ -359,7 +370,10 @@ class CartaoVisual extends StatelessWidget {
     final fatura = this.fatura;
     if (fatura == null) {
       return Text(
-        'Fecha dia ${cartao.fechamento} · vence dia ${cartao.vencimento}',
+        cartao.vencimento ==
+                0 // cartão novo, ainda sem os dias
+            ? 'Que dia vence?'
+            : 'Fecha dia ${cartao.fechamento} · vence dia ${cartao.vencimento}',
         style: letra(context, 12, cor: tinta),
       );
     }
@@ -390,18 +404,35 @@ class CartaoVisual extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 5),
-        Text(
-          fatura.paga
-              ? 'Paga'
-              : limite == null
-              ? 'Vence em ${vence.day} de ${mesCurto(vence)}'
-              : usado > limite
-              ? 'Passou ${formatarDinheiro(usado - limite)} do limite'
-              : 'Vence ${vence.day}/${vence.month} · livre ${formatarDinheiro(limite - usado)}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: letra(context, 12, cor: tinta),
-        ),
+        if (fatura.vencida(hoje))
+          // Vermelho puro sumiria na cor de alguns bancos: vai com fundo.
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: Cores.claro.gasto,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: _branco),
+            ),
+            child: Text(
+              'Venceu em ${vence.day} de ${mesCurto(vence)}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: letra(context, 12, peso: 700, cor: _branco),
+            ),
+          )
+        else
+          Text(
+            fatura.paga
+                ? 'Paga'
+                : limite == null
+                ? 'Vence em ${vence.day} de ${mesCurto(vence)}'
+                : usado > limite
+                ? 'Passou ${formatarDinheiro(usado - limite)} do limite'
+                : 'Vence ${vence.day}/${vence.month} · livre ${formatarDinheiro(limite - usado)}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: letra(context, 12, cor: tinta),
+          ),
       ],
     );
   }

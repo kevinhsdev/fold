@@ -15,6 +15,7 @@ class Cores {
   final Color tinta; // texto principal
   final Color tintaSuave; // texto de apoio
   final Color linha;
+  final Color contorno; // a beira dos botões cinza: 3 para 1 com o fundo
   final Color entrada;
   final Color gasto;
 
@@ -26,6 +27,7 @@ class Cores {
     required this.tinta,
     required this.tintaSuave,
     required this.linha,
+    required this.contorno,
     required this.entrada,
     required this.gasto,
   });
@@ -36,8 +38,9 @@ class Cores {
     superficie: Color(0xFFFFFFFF),
     relevo: Color(0xFFF0EFEA),
     tinta: Color(0xFF111412),
-    tintaSuave: Color(0xFF5C645F),
+    tintaSuave: Color(0xFF565E59),
     linha: Color(0xFFE9E7E0),
+    contorno: Color(0xFF7A817C),
     entrada: Color(0xFF0F7046),
     gasto: Color(0xFFB93A2B),
   );
@@ -50,6 +53,7 @@ class Cores {
     tinta: Color(0xFFF5F7F5),
     tintaSuave: Color(0xFF9CA6A0),
     linha: Color(0xFF222925),
+    contorno: Color(0xFF7E8681),
     entrada: Color(0xFF5DD79B),
     gasto: Color(0xFFFF8674),
   );
@@ -73,6 +77,10 @@ const Map<String, (IconData, Color)> _categorias = {
   categoriaDaRetirada: (Icons.storefront_rounded, Color(0xFF17A9A3)),
 };
 const _semCategoria = (Icons.category_rounded, Color(0xFF87918B));
+
+// A chave é o que fica salvo; estas se leem de outro jeito.
+String nomeDoIcone(String chave) =>
+    const {'musica': 'música', 'fe': 'fé'}[chave] ?? chave;
 
 // Os que dá para escolher ao criar uma categoria. A chave é o que fica salvo.
 const Map<String, (IconData, Color)> iconesDisponiveis = {
@@ -153,8 +161,15 @@ Future<void> carregarTema() async {
   }
 }
 
-Future<void> trocarTema(BuildContext context) async {
-  final escuro = Theme.of(context).brightness != Brightness.dark;
-  modoDoTema.value = escuro ? ThemeMode.dark : ThemeMode.light;
-  await (await SharedPreferences.getInstance()).setBool('escuro', escuro);
+// Null: segue o aparelho.
+Future<void> escolherTema({required bool? escuro}) async {
+  modoDoTema.value = switch (escuro) {
+    null => ThemeMode.system,
+    true => ThemeMode.dark,
+    false => ThemeMode.light,
+  };
+  final prefs = await SharedPreferences.getInstance();
+  escuro == null
+      ? await prefs.remove('escuro')
+      : await prefs.setBool('escuro', escuro);
 }

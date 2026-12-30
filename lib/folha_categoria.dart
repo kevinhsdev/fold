@@ -20,8 +20,27 @@ class FolhaCategoria extends StatefulWidget {
 
 class _FolhaCategoriaState extends State<FolhaCategoria> {
   final _nome = TextEditingController();
-  String _icone = iconesDisponiveis.keys.first;
+  late String _icone = _livre();
+
+  // Nasce com uma cor que nenhuma categoria usa; sem cor livre, com um ícone
+  // que nenhuma usa.
+  String _livre() {
+    final cores = {
+      for (final entrada in [true, false])
+        for (final c in widget.carteira.categorias(entrada: entrada)) corDe(c),
+    };
+    final icones = {for (final c in widget.carteira.categoriasCriadas) c.icone};
+    final chaves = iconesDisponiveis.keys;
+    return chaves
+            .where((k) => !cores.contains(iconesDisponiveis[k]!.$2))
+            .firstOrNull ??
+        chaves.where((k) => !icones.contains(k)).firstOrNull ??
+        chaves.first;
+  }
+
   String? _erro;
+  // O aviso de baixo ficaria atrás desta folha: aqui o "Desfazer" é dela.
+  ({String nome, VoidCallback volta})? _tirada;
 
   @override
   void dispose() {
@@ -88,7 +107,7 @@ class _FolhaCategoriaState extends State<FolhaCategoria> {
                         in iconesDisponiveis.entries)
                       Toque(
                         aoTocar: () => setState(() => _icone = chave),
-                        rotulo: 'Ícone $chave',
+                        rotulo: 'Ícone ${nomeDoIcone(chave)}',
                         marcado: chave == _icone,
                         raio: 24,
                         escala: 0.88,
@@ -112,6 +131,20 @@ class _FolhaCategoriaState extends State<FolhaCategoria> {
                 ),
                 const SizedBox(height: 20),
                 BotaoPrincipal('Criar categoria', aoTocar: _criar),
+                if (_tirada case (:final nome, :final volta)?) ...[
+                  const SizedBox(height: 12),
+                  Center(
+                    child: Pilula(
+                      '"$nome" saiu da lista. Desfazer',
+                      rotulo: 'Desfazer',
+                      icone: Icons.undo_rounded,
+                      aoTocar: () => setState(() {
+                        volta();
+                        _tirada = null;
+                      }),
+                    ),
+                  ),
+                ],
                 if (minhas.isNotEmpty) ...[
                   const SizedBox(height: 20),
                   Text(
@@ -131,7 +164,12 @@ class _FolhaCategoriaState extends State<FolhaCategoria> {
                         ),
                         Toque(
                           aoTocar: () => setState(
-                            () => widget.carteira.apagarCategoria(c),
+                            () => _tirada = (
+                              nome: c.nome,
+                              volta: widget.carteira.desfazivel(
+                                () => widget.carteira.apagarCategoria(c),
+                              ),
+                            ),
                           ),
                           rotulo: 'Tirar categoria ${c.nome}',
                           child: SizedBox.square(

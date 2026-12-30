@@ -8,7 +8,6 @@ import 'dart:math';
 import 'assinaturas.dart' show chaveDaAssinatura;
 import 'extrato.dart' show simplificar;
 import 'planejamento.dart';
-import 'simulador.dart' show nomeDoAcerto;
 import 'transacao.dart';
 
 // --------------------------- COMPRA ESTRANHA -------------------------
@@ -90,16 +89,43 @@ const diasParaContestar = 80;
 int restaParaContestar(Transacao t, DateTime hoje) =>
     diasParaContestar - diasAte(t.data, hoje);
 
-// O dinheiro voltou: uma entrada ligada a este gasto, como no reembolso.
-Transacao devolver(Transacao t, DateTime hoje) => Transacao(
-  codigo: codigoDoReembolso(t.codigo),
-  descricao: 'Devolução: ${t.descricao}',
-  centavos: t.centavos,
-  ehEntrada: true,
-  categoria: 'Reembolso',
-  data: hoje,
-  trabalho: t.trabalho,
-);
+// O dinheiro voltou: uma entrada ligada a este gasto, como no reembolso. Em
+// compra parcelada, uma para cada parcela. No cartão ela é um estorno: diminui
+// a fatura em vez de cair na conta. A parcela que ainda vai ser cobrada é
+// estornada na própria fatura.
+List<Transacao> devolver(Transacao t, Panorama tudo) {
+  final hoje = tudo.hoje;
+  final compra = t.parcela?.compra;
+  final partes = compra == null
+      ? [t]
+      : tudo.lista.where((x) => x.parcela?.compra == compra);
+  final faturas = {
+    for (final f in tudo.faturas())
+      for (final x in f.itens) x.codigo: f,
+  };
+  DateTime dia(Transacao x) {
+    final f = faturas[x.codigo];
+    if (f == null) return x.data.isAfter(hoje) ? x.data : hoje;
+    final fecha = f.fechamento;
+    return f.mes.isAfter(f.cartao.faturaDe(hoje))
+        ? DateTime(fecha.year, fecha.month, fecha.day - 1, 12)
+        : hoje;
+  }
+
+  return [
+    for (final x in partes)
+      Transacao(
+        codigo: codigoDoReembolso(x.codigo),
+        descricao: 'Devolução: ${x.descricao}',
+        centavos: x.centavos,
+        ehEntrada: true,
+        categoria: 'Reembolso',
+        data: dia(x),
+        cartao: x.cartao,
+        trabalho: x.trabalho,
+      ),
+  ];
+}
 
 // ------------------------ CALENDÁRIO DA LIBERDADE --------------------
 
@@ -141,7 +167,7 @@ List<Fim> calendarioDaLiberdade(Panorama p) {
         );
       }(),
     for (final f in p.fixas)
-      if (f.fim != null && !f.ehEntrada && !f.fim!.isBefore(atual))
+      if (f.fim != null && !f.umaVez && !f.ehEntrada && !f.fim!.isBefore(atual))
         Fim(
           f.descricao,
           f.centavos,

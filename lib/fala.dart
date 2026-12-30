@@ -14,7 +14,10 @@ sealed class Pedido {}
 class Lancar extends Pedido {
   final Frase frase;
   final String? cartao; // "no Nubank"
-  Lancar(this.frase, [this.cartao]);
+  // Tem cartão cadastrado e ela não disse de onde saiu: só salva depois de ela
+  // escolher, como no lançamento normal.
+  final bool perguntar;
+  Lancar(this.frase, {this.cartao, this.perguntar = false});
 }
 
 class Comprar extends Pedido {
@@ -44,7 +47,14 @@ const _numeros = {
 // "trinta e dois reais e cinquenta centavos" vira "32,50 reais". Quem escreve
 // os números é o reconhecimento de voz, ora por extenso, ora em algarismos.
 String trocarNumeros(String texto) {
-  final palavras = texto.trim().split(RegExp(r'\s+'));
+  final palavras = texto
+      .trim()
+      .replaceAll(RegExp(r'R\$(?=\d)', caseSensitive: false), 'R\$ ')
+      .replaceAllMapped(
+        RegExp(r'(\d)mil\b', caseSensitive: false),
+        (m) => '${m[1]} mil',
+      )
+      .split(RegExp(r'\s+'));
   final saida = <String>[];
   for (var i = 0; i < palavras.length;) {
     final (valor, fim) = _lerNumero(palavras, i);
@@ -69,6 +79,19 @@ String trocarNumeros(String texto) {
         (m) => '${m[1]},${m[2]!.padLeft(2, '0')} reais',
       )
       .replaceAllMapped(
+        RegExp(
+          r'(?<![\d.,/]|entre |dia )(\d+) e (\d{1,2})( centavos?)?(?=\s|$)'
+          r'(?! *(?:x|vez|vezes|parcelas)\b)',
+          caseSensitive: false,
+        ),
+        // "25 e 90" é 25,90; "200 e 50" é 250; "2 e 3" são dois números.
+        (m) => m[3] == null && m[2]!.length < 2
+            ? m[0]!
+            : m[3] == null && m[1]!.endsWith('00')
+            ? '${int.parse(m[1]!) + int.parse(m[2]!)}'
+            : '${m[1]},${m[2]!.padLeft(2, '0')}',
+      )
+      .replaceAllMapped(
         RegExp(r'(?<![\d,.])(\d{1,2}) centavos?', caseSensitive: false),
         (m) => '0,${m[1]!.padLeft(2, '0')}',
       );
@@ -78,15 +101,32 @@ String trocarNumeros(String texto) {
 (int?, int) _lerNumero(List<String> palavras, int i) {
   var total = 0, parte = 0, fim = i;
   int? anterior; // o último valor somado: "vinte dois" junta, "dois três" não
+  (int, int)? semDezena; // "dois mil e cinquenta": até o "mil"
+  String em(int j) => j < palavras.length ? simplificar(palavras[j]) : '';
   for (var j = i; j < palavras.length; j++) {
-    final p = simplificar(palavras[j]);
+    final p = em(j);
     if (p == 'e' && fim == j && j > i) continue;
-    if (p == 'mil' && total == 0) {
+    // "dois mil 10 vezes" são dois números.
+    if (j > i && RegExp(r'^(x|vez|vezes|parcelas)$').hasMatch(em(j + 1))) break;
+    if (p == 'mil' && total == 0 && em(j + 1) != 'folhas') {
       total = (parte == 0 ? 1 : parte) * 1000;
       parte = 0;
       anterior = 1000;
-    } else if (_numeros[p] case final n?) {
+    } else if (j == i && em(j + 1) == 'mil' && em(j + 2) != 'folhas') {
+      // "2 mil", "1,5 mil": o algarismo e a palavra são um número só.
+      final n = _numeros[p] ?? _algarismo(p);
+      if (n == null || n == 0) break;
+      total = (n * 1000).round();
+      anterior = 1000;
+      j++;
+    } else if (_numeros[p] ??
+            // Solto, o algarismo já está escrito. Depois de "mil" ele soma.
+            (anterior != null && anterior >= 100 ? int.tryParse(p) : null)
+        case final n?) {
       if (anterior != null && (n == 0 || _casa(n) >= _casa(anterior))) break;
+      if (total > 0 && n < 100 && _casa(anterior!) > 2) {
+        semDezena = (total + parte, fim);
+      }
       parte += n;
       anterior = n;
     } else {
@@ -94,8 +134,14 @@ String trocarNumeros(String texto) {
     }
     fim = j + 1;
   }
+  // "Dois mil e cinquenta centavos" são R$ 2.000,50.
+  if (semDezena != null && em(fim).startsWith('centavo')) return semDezena;
   return fim == i ? (null, i) : (total + parte, fim);
 }
+
+double? _algarismo(String p) => RegExp(r'^\d{1,3}([.,]\d{1,2})?$').hasMatch(p)
+    ? double.parse(p.replaceAll(',', '.'))
+    : null;
 
 // De 10 a 19 ocupa a dezena e a unidade: nada se junta depois.
 int _casa(int n) => n >= 1000
@@ -108,13 +154,15 @@ int _casa(int n) => n >= 1000
 
 // ------------------------------ PEDIDOS ------------------------------
 
-// Devolve null quando não entendeu.
+// Devolve null quando não entendeu. [valor] é o que a pessoa escolheu quando
+// a frase tinha mais de um número possível.
 Pedido? entender(
   String falado,
   Simulador simulador,
   List<Transacao> lista,
-  DateTime hoje,
-) {
+  DateTime hoje, {
+  int? valor,
+}) {
   final texto = trocarNumeros(falado.replaceAll('?', ' ').trim());
   final simples = simplificar(texto);
   bool tem(String padrao) => RegExp(padrao).hasMatch(simples);
@@ -127,25 +175,57 @@ Pedido? entender(
   }
   final pergunta = tem(r'\b(quanto|quantos|qual|quem|sobra|sobrou)\b');
   if (pergunta) return _responder(simples, simulador, lista, hoje);
-  final (semCartao, cartao) = _tirarCartao(texto, simulador.panorama.cartoes);
-  final frase = lerFrase(semCartao, hoje);
-  return frase == null ? null : Lancar(frase, cartao);
+  final cartoes = simulador.panorama.cartoes;
+  final (texto: semCartao, :cartao, :naHora) = _deOndeSaiu(texto, cartoes);
+  final frase = lerFrase(semCartao, hoje, valor: valor);
+  if (frase == null) return null;
+  // "Recebi 50 no Nubank" pode ser a conta ou um estorno na fatura: pergunta.
+  final qual = frase.ehEntrada ? null : cartao;
+  return Lancar(
+    frase,
+    cartao: qual,
+    perguntar: cartoes.isNotEmpty && !naHora && qual == null,
+  );
 }
 
-// "30 na padaria no Nubank" ou, para quem só tem um, "no cartão".
-(String, String?) _tirarCartao(String texto, List<CartaoDeCredito> cartoes) {
-  for (final c in cartoes) {
-    for (final nome in [c.nome, if (cartoes.length == 1) 'cartão']) {
-      final achado = RegExp(
-        '\\s(?:no|na|com o|do)\\s(?:cart[ãa]o\\s)?(?:de cr[ée]dito\\s)?${RegExp.escape(nome)}(?: de cr[ée]dito)?(?=\\s|\$)',
-        caseSensitive: false,
-      ).firstMatch(texto);
-      if (achado != null) {
-        return (texto.replaceRange(achado.start, achado.end, ''), c.codigo);
-      }
+// "30 na padaria no Nubank", "no pix" ou, para quem só tem um, "no cartão".
+// Devolve também a frase sem esse pedaço, que não faz parte do nome do gasto.
+({String texto, String? cartao, bool naHora}) _deOndeSaiu(
+  String texto,
+  List<CartaoDeCredito> cartoes,
+) {
+  var resto = texto;
+  bool tirar(String padrao) {
+    final m = RegExp(
+      '\\s(?:no|na|com o|com|do|em|por|via|pelo)\\s(?:$padrao)(?=\\s|\$)',
+      caseSensitive: false,
+    ).firstMatch(resto);
+    if (m != null) resto = resto.replaceRange(m.start, m.end, '');
+    return m != null;
+  }
+
+  final naHora =
+      tirar('(?:cart[ãa]o (?:de|no) )?(?:pix|d[ée]bito|dinheiro)') ||
+      RegExp(r'\b(pix|debito)\b').hasMatch(simplificar(texto));
+  String? cartao;
+  // Do nome maior para o menor: "Nubank Ultra" não é o "Nubank".
+  final porNome = [...cartoes]
+    ..sort((a, b) => b.nome.length.compareTo(a.nome.length));
+  for (final c in porNome) {
+    if (tirar(
+      '(?:cart[ãa]o )?(?:de cr[ée]dito )?${RegExp.escape(c.nome)}(?: de cr[ée]dito)?',
+    )) {
+      final xaras = cartoes.where(
+        (x) => simplificar(x.nome) == simplificar(c.nome),
+      );
+      cartao = xaras.length == 1 ? c.codigo : null;
+      break;
     }
   }
-  return (texto, null);
+  if (tirar('cart[ãa]o(?: de cr[ée]dito)?|cr[ée]dito') && cartoes.length == 1) {
+    cartao ??= cartoes.single.codigo;
+  }
+  return (texto: resto, cartao: naHora ? null : cartao, naHora: naHora);
 }
 
 Pedido? _responder(
@@ -176,6 +256,7 @@ Pedido? _responder(
           );
   }
   if (tem(r'\b(aguento|dura|sem renda|sem trabalhar)\b')) {
+    if (!simulador.sabe) return _naoSei(simulador.falta!);
     final a = simulador.aguenta;
     return Responder(
       descreverMeses(a.meses),
@@ -184,6 +265,7 @@ Pedido? _responder(
   }
   if (tem(r'\b(posso gastar|livre|sobra|sobrou)\b')) {
     final livre = simulador.livre;
+    if (!simulador.sabe && livre.total > 0) return _naoSei(simulador.falta!);
     return Responder(
       'Hoje dá para gastar ${formatarDinheiro(livre.hoje)}',
       livre.gastoHoje > 0
@@ -192,7 +274,7 @@ Pedido? _responder(
     );
   }
   if (tem(r'\b(gastei|gasto|gastos|foi|paguei)\b')) {
-    return _gasto(simples, lista, hoje);
+    return _gasto(simples, lista, panorama);
   }
   if (tem(r'\b(tenho|saldo|conta)\b')) {
     return Responder(
@@ -203,7 +285,16 @@ Pedido? _responder(
   return null;
 }
 
-Pedido _gasto(String simples, List<Transacao> lista, DateTime hoje) {
+Responder _naoSei(Falta falta) => Responder(
+  'Ainda não sei dizer',
+  falta == Falta.saldo
+      ? 'Falta o seu saldo de hoje. Informe no Início.'
+      : 'Falta quanto você gasta por mês. Informe no Início.',
+);
+
+// "Esse mês" soma como as telas; "hoje" e "ontem" é o que ela comprou no dia.
+Pedido _gasto(String simples, List<Transacao> lista, Panorama panorama) {
+  final hoje = panorama.hoje;
   final passado = simples.contains('mes passado');
   final mes = somarMeses(mesDe(hoje), passado ? -1 : 0);
   final ontem = DateTime(hoje.year, hoje.month, hoje.day - 1);
@@ -211,8 +302,11 @@ Pedido _gasto(String simples, List<Transacao> lista, DateTime hoje) {
       ? ('hoje', lista.where((t) => mesmoDia(t.data, hoje)))
       : RegExp(r'\bontem\b').hasMatch(simples)
       ? ('ontem', lista.where((t) => mesmoDia(t.data, ontem)))
-      : ('em ${nomeDoMes(mes)}', doMes(lista, mes));
-  final gastos = doPeriodo.where((t) => !t.ehEntrada).toList();
+      : ('em ${nomeDoMes(mes)}', panorama.gastosDoMes(mes));
+  final gastos = doPeriodo
+      .where((t) => !t.ehEntrada && t.descricao != nomeDoAcerto)
+      .toList();
+  final doMes = !const ['hoje', 'ontem'].contains(quando);
   // O que vem depois de "com", "no" ou "em": uma categoria ou um lugar.
   final assunto = RegExp(r'\b(?:com|em|no|na|de|do|da)\s+(.+)$')
       .firstMatch(
@@ -226,8 +320,8 @@ Pedido _gasto(String simples, List<Transacao> lista, DateTime hoje) {
       ?.trim();
   if (assunto == null || assunto.isEmpty) {
     return Responder(
-      'Você gastou ${formatarDinheiro(somar(gastos, entrada: false))} $quando',
-      porCategoria(gastos)
+      'Você gastou ${formatarDinheiro(doMes ? panorama.movimento(mes).saiu : somar(gastos, entrada: false))} $quando',
+      (doMes ? panorama.porCategoria(mes) : porCategoria(gastos))
           .take(3)
           .map((c) => '${c.key}: ${formatarDinheiro(c.value)}')
           .join(' · '),

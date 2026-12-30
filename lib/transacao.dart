@@ -33,9 +33,17 @@ enum Lado { tudo, pessoal, trabalho }
 // negócio, saiu; visto da pessoa, entrou; no total, não aconteceu nada.
 const categoriaDaRetirada = 'Retirada do negócio';
 
+// O lançamento que faz o saldo do app bater com o do banco. Não é dinheiro que
+// entrou nem que saiu no mês.
+const nomeDoAcerto = 'Saldo inicial';
+
 // Nome -> ícone das categorias que a pessoa criou. Quem preenche é a Carteira;
 // fica aqui para tema.dart achar o ícone só pelo nome.
 Map<String, String> iconesCriados = {};
+
+// Que horas são? Tudo o que depende de "hoje" pergunta aqui, e assim os testes
+// conseguem fixar o dia.
+DateTime Function() relogio = DateTime.now;
 
 int _ultimoId = 0;
 
@@ -238,18 +246,16 @@ class Transacao {
 // A lista como ela é vista de cada lado, na mesma ordem.
 List<Transacao> verDe(Iterable<Transacao> lista, Lado lado) => [
   for (final t in lista)
-    if (switch (lado) {
-          Lado.tudo => t.ehRetirada ? null : t,
-          Lado.trabalho => t.trabalho ? t : null,
-          Lado.pessoal =>
-            t.ehRetirada
-                ? t._recebida
-                : t.trabalho
-                ? null
-                : t,
-        }
-        case final vista?)
-      vista,
+    ?switch (lado) {
+      Lado.tudo => t.ehRetirada ? null : t,
+      Lado.trabalho => t.trabalho ? t : null,
+      Lado.pessoal =>
+        t.ehRetirada
+            ? t._recebida
+            : t.trabalho
+            ? null
+            : t,
+    },
 ];
 
 // ----------------------------- PARCELAS ------------------------------
@@ -311,9 +317,6 @@ Situacao situacaoDoLimite(int gasto, int limite) => gasto > limite
     ? Situacao.perto
     : Situacao.tranquilo;
 
-int gastoDaCategoria(Iterable<Transacao> lista, DateTime mes, String nome) =>
-    somar(doMes(lista, mes).where((t) => t.categoria == nome), entrada: false);
-
 // ------------------------------ CONTAS -------------------------------
 
 int somar(Iterable<Transacao> lista, {required bool entrada}) => lista
@@ -343,24 +346,6 @@ bool mesmoDia(DateTime a, DateTime b) =>
 
 List<Transacao> doMes(Iterable<Transacao> lista, DateTime mes) =>
     lista.where((t) => mesDe(t.data) == mes).toList();
-
-// Quanto já tinha sido gasto ao fim de cada dia: [dia 1, dia 1+2, ...].
-List<int> gastoAcumulado(
-  Iterable<Transacao> lista,
-  DateTime mes, {
-  required int ateDia,
-}) {
-  final porDia = List.filled(ateDia, 0);
-  for (final t in doMes(lista, mes)) {
-    if (!t.ehEntrada && t.data.day <= ateDia) {
-      porDia[t.data.day - 1] += t.centavos;
-    }
-  }
-  for (var i = 1; i < ateDia; i++) {
-    porDia[i] += porDia[i - 1];
-  }
-  return porDia;
-}
 
 // Gasto por categoria, da maior para a menor.
 List<MapEntry<String, int>> porCategoria(Iterable<Transacao> lista) {
@@ -437,4 +422,19 @@ String formatarDia(DateTime data, DateTime hoje) {
   return data.year == hoje.year
       ? '${_diasDaSemana[data.weekday - 1]}, $dia'
       : '$dia de ${data.year}';
+}
+
+// O banco escreve "Transferência enviada pelo Pix - Maria Silva - •••.123". Na
+// tela, o que interessa é para quem foi. O que está guardado não muda.
+final _aberturaDePix = RegExp(
+  r'^(transfer[êe]ncia|transf\.?|pix|ted|doc)'
+  r'( (enviad|recebid|realizad)[ao])?( (pelo|via|por|de|para) (pix|ted|doc))?'
+  r'\s*[-:–]\s*',
+  caseSensitive: false,
+);
+String nomeCurto(String descricao) {
+  final resto = descricao.replaceFirst(_aberturaDePix, '');
+  if (resto == descricao) return descricao;
+  final nome = resto.split(' - ').first.trim();
+  return nome.isEmpty ? descricao : nome;
 }

@@ -30,7 +30,7 @@ class FolhaFixa extends StatefulWidget {
 }
 
 class _FolhaFixaState extends State<FolhaFixa> with DigitaValor, PedeNome {
-  final _hoje = DateTime.now();
+  final _hoje = relogio();
   late bool _ehEntrada = widget.editar?.ehEntrada ?? widget.salario;
   late String _categoria =
       widget.editar?.categoria ?? (widget.salario ? 'Salário' : 'Moradia');
@@ -47,6 +47,9 @@ class _FolhaFixaState extends State<FolhaFixa> with DigitaValor, PedeNome {
   late bool _trabalho =
       widget.editar?.trabalho ?? widget.carteira.lado == Lado.trabalho;
   _Painel _painel = _Painel.teclado;
+  // Duração e "marcar sozinha" ficam guardadas até alguém pedir, ou já à vista
+  // quando esta conta usa algo diferente do comum.
+  late bool _mais = widget.editar?.fim != null || _automatica;
 
   @override
   void initState() {
@@ -112,22 +115,33 @@ class _FolhaFixaState extends State<FolhaFixa> with DigitaValor, PedeNome {
       autofocus: true,
       onKeyEvent: tecla,
       child: Folha(
+        rodape: BotaoPrincipal(
+          widget.salario
+              ? 'Salvar renda'
+              : widget.editar == null
+              ? 'Salvar conta fixa'
+              : 'Salvar daqui para a frente',
+          rotulo: 'Salvar',
+          aoTocar: _salvar,
+        ),
         child: Column(
           children: [
             TopoDaFolha(
-              centro: SizedBox(
-                width: 208,
-                child: Alternador(
-                  opcoes: const ['Gasto', 'Entrada'],
-                  atual: _ehEntrada ? 1 : 0,
-                  aoMudar: (i) => setState(() {
-                    _ehEntrada = i == 1;
-                    _categoria = _ehEntrada ? 'Salário' : 'Moradia';
-                    if (_ehEntrada) _cartao = null;
-                    _painel = _Painel.teclado;
-                  }),
-                ),
-              ),
+              centro: widget.salario
+                  ? const TituloDaFolha('Quanto entra por mês')
+                  : SizedBox(
+                      width: 208,
+                      child: Alternador(
+                        opcoes: const ['Gasto', 'Entrada'],
+                        atual: _ehEntrada ? 1 : 0,
+                        aoMudar: (i) => setState(() {
+                          _ehEntrada = i == 1;
+                          _categoria = _ehEntrada ? 'Salário' : 'Moradia';
+                          if (_ehEntrada) _cartao = null;
+                          _painel = _Painel.teclado;
+                        }),
+                      ),
+                    ),
               acao: widget.editar == null
                   ? null
                   : BotaoRedondo(Icons.delete_rounded, 'Apagar conta fixa', () {
@@ -153,16 +167,19 @@ class _FolhaFixaState extends State<FolhaFixa> with DigitaValor, PedeNome {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Wrap(
                 spacing: 8,
-                runSpacing: 8,
+                runSpacing: 0, // a pílula já traz a folga do toque
                 alignment: WrapAlignment.center,
                 children: [
                   Pilula(
-                    'Todo dia $_dia',
+                    widget.salario ? 'Cai todo dia $_dia' : 'Todo dia $_dia',
                     icone: Icons.event_repeat_rounded,
                     aberta: _painel == _Painel.dia,
                     aoTocar: () => _alternar(_Painel.dia),
                   ),
-                  if (widget.editar == null)
+                  // Começar no mês que vem muda este mês: isso não se esconde.
+                  if (widget.editar == null &&
+                      !widget.salario &&
+                      (_mais || _inicio != mesDe(_hoje)))
                     Pilula(
                       'Começa em ${nomeDoMes(_inicio)}',
                       aoTocar: () => setState(
@@ -171,13 +188,14 @@ class _FolhaFixaState extends State<FolhaFixa> with DigitaValor, PedeNome {
                             : mesDe(_hoje),
                       ),
                     ),
-                  Pilula(
-                    _meses == null
-                        ? 'Sem data para acabar'
-                        : 'Até ${mesCurto(somarMeses(_inicio, _meses! - 1))} ${somarMeses(_inicio, _meses! - 1).year}',
-                    aberta: _painel == _Painel.duracao,
-                    aoTocar: () => _alternar(_Painel.duracao),
-                  ),
+                  if (_mais)
+                    Pilula(
+                      _meses == null
+                          ? 'Sem data para acabar'
+                          : 'Até ${mesCurto(somarMeses(_inicio, _meses! - 1))} ${somarMeses(_inicio, _meses! - 1).year}',
+                      aberta: _painel == _Painel.duracao,
+                      aoTocar: () => _alternar(_Painel.duracao),
+                    ),
                   if (!_ehEntrada)
                     Pilula(
                       _escolheuCartao
@@ -192,7 +210,7 @@ class _FolhaFixaState extends State<FolhaFixa> with DigitaValor, PedeNome {
                       aberta: _painel == _Painel.pagamento,
                       aoTocar: () => _alternar(_Painel.pagamento),
                     ),
-                  if (_cartao == null)
+                  if (_mais && _cartao == null)
                     Pilula(
                       switch ((_automatica, _ehEntrada)) {
                         (true, true) => 'Marcar como recebida sozinha',
@@ -205,23 +223,31 @@ class _FolhaFixaState extends State<FolhaFixa> with DigitaValor, PedeNome {
                           : Icons.touch_app_rounded,
                       aoTocar: () => setState(() => _automatica = !_automatica),
                     ),
-                  if (widget.carteira.temTrabalho)
+                  if (widget.carteira.temTrabalho && !widget.salario)
                     PilulaDoLado(
                       widget.carteira,
                       trabalho: _trabalho,
                       aoMudar: (v) => setState(() => _trabalho = v),
                     ),
+                  if (!_mais && !widget.salario)
+                    Pilula(
+                      'Mais',
+                      rotulo: 'Mais opções',
+                      icone: Icons.more_horiz_rounded,
+                      aoTocar: () => setState(() => _mais = true),
+                    ),
                 ],
               ),
             ),
             const SizedBox(height: 12),
-            ChipsDeCategoria(
-              key: ValueKey(_ehEntrada),
-              opcoes: opcoes,
-              atual: _categoria,
-              aoMudar: (c) => setState(() => _categoria = c),
-              aoCriar: _novaCategoria,
-            ),
+            if (!widget.salario)
+              ChipsDeCategoria(
+                key: ValueKey(_ehEntrada),
+                opcoes: opcoes,
+                atual: _categoria,
+                aoMudar: (c) => setState(() => _categoria = c),
+                aoCriar: _novaCategoria,
+              ),
             painel(switch (_painel) {
               _Painel.teclado => teclado,
               _Painel.dia => EscolhaDeDia(
@@ -261,16 +287,6 @@ class _FolhaFixaState extends State<FolhaFixa> with DigitaValor, PedeNome {
                 }),
               ),
             }),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: BotaoPrincipal(
-                widget.editar == null
-                    ? 'Salvar conta fixa'
-                    : 'Salvar daqui para a frente',
-                rotulo: 'Salvar',
-                aoTocar: _salvar,
-              ),
-            ),
           ],
         ),
       ),
@@ -291,7 +307,7 @@ class EscolhaDeDia extends StatelessWidget {
   Widget build(BuildContext context) => Grade<int>(
     opcoes: [for (var d = 1; d <= 31; d++) (d, '$d')],
     colunas: 7,
-    altura: 40,
+    altura: 44,
     atual: atual,
     aoEscolher: aoEscolher,
   );
@@ -336,7 +352,7 @@ class EscolhaDePagamento extends StatelessWidget {
       ),
       if (cartoes.isEmpty)
         Text(
-          'Pagou no crédito? Cadastre o cartão em Contas e ele aparece aqui.',
+          'Pagou no crédito? Cadastre o cartão na aba Cartões e ele aparece aqui.',
           textAlign: TextAlign.center,
           style: letra(context, 14, suave: true).copyWith(height: 1.45),
         )

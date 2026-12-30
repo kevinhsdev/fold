@@ -39,6 +39,7 @@ Future<void> percorrer(WidgetTester t, Size tela) async {
   expect(find.text('R\$ 1.500,00'), findsOneWidget);
   await tocar(t, 'Continuar');
   await tocar(t, 'Agora não'); // renda
+  await tocar(t, 'Agora não'); // gasto por mês
   expect(find.text('Tudo pronto, Rosa'), findsOneWidget);
   await tocar(t, 'Mostrar como usar');
   expect(find.byType(Tutorial), findsOneWidget);
@@ -47,7 +48,8 @@ Future<void> percorrer(WidgetTester t, Size tela) async {
   final passos = passosDoFold(lancou: () => false);
   for (final (i, p) in passos.indexed) {
     expect(find.text('${i + 1} de ${passos.length}'), findsOneWidget);
-    for (final alvo in p.alvos) {
+    // As opções de pagamento só existem depois de tocar em Cartão.
+    for (final alvo in p.alvos.where((a) => a != 'pagamento')) {
       expect(Marco.visto(alvo), isTrue, reason: '${p.titulo}: $alvo');
       final area = t.getRect(
         find.byWidgetPredicate((w) => w is Marco && w.nome == alvo).last,
@@ -70,7 +72,7 @@ Future<void> percorrer(WidgetTester t, Size tela) async {
     expect(titulo.bottom, lessThan(tela.height), reason: p.titulo);
 
     switch (p.titulo) {
-      case 'Agora, um gasto de exemplo':
+      case 'Anote um gasto':
         await tocar(t, 'Novo lançamento');
       case 'Digite o valor':
         expect(botao('Próximo'), findsNothing); // sem valor não segue
@@ -80,7 +82,7 @@ Future<void> percorrer(WidgetTester t, Size tela) async {
         await tocar(t, 'Próximo');
       case 'De onde saiu?':
         await tocar(t, 'Cartão');
-      case 'Escolha uma opção':
+        expect(Marco.visto('pagamento'), isTrue);
         await tocar(t, 'Itaú');
       case 'Salve':
         await tocar(t, 'Salvar');
@@ -94,7 +96,7 @@ Future<void> percorrer(WidgetTester t, Size tela) async {
   // Só o que a pessoa informou ficou guardado.
   final prefs = await SharedPreferences.getInstance();
   expect(prefs.getBool('apresentado'), isTrue);
-  expect(prefs.getString('nomeDoTrabalho'), 'Consultório');
+  expect(prefs.getString('nomeDoTrabalho'), 'Negócio');
   expect('descricao'.allMatches(prefs.getString('transacoes')!), hasLength(1));
   expect(prefs.getString('cartoes'), '[]');
 }
@@ -125,8 +127,8 @@ void main() {
       'tutorial e sair dele no meio', (t) async {
     await abrir(t, tela: const Size(320, 640));
     expect(find.byType(PrimeiroAcesso), findsNothing);
+    await tocar(t, 'Ajustes');
     await tocar(t, 'Como usar o Fold');
-    await tocar(t, 'Vamos');
     await tocar(t, 'Próximo');
     await tocar(t, 'Novo lançamento');
     await tocar(t, 'Pular tutorial');

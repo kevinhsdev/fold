@@ -9,7 +9,9 @@ import 'aparelho.dart';
 import 'carteira.dart';
 import 'componentes.dart';
 import 'fala.dart';
+import 'folha_fixa.dart' show EscolhaDePagamento;
 import 'tema.dart';
+import 'transacao.dart';
 
 // Fecha devolvendo o que precisa ser feito: Lancar ou Comprar.
 class FolhaFalar extends StatefulWidget {
@@ -23,6 +25,7 @@ class FolhaFalar extends StatefulWidget {
 class _FolhaFalarState extends State<FolhaFalar> {
   final _texto = TextEditingController();
   Responder? _resposta;
+  Lancar? _lancar; // entendi, mas falta ela dizer o valor ou o cartão
 
   @override
   void initState() {
@@ -53,27 +56,51 @@ class _FolhaFalarState extends State<FolhaFalar> {
   }
 
   void _avisar(String titulo, String detalhe) {
-    if (mounted) setState(() => _resposta = Responder(titulo, detalhe));
+    if (!mounted) return;
+    setState(() {
+      _resposta = Responder(titulo, detalhe);
+      _lancar = null;
+    });
   }
 
-  void _enviar() {
+  void _enviar([int? valor]) {
     if (_texto.text.trim().isEmpty) return;
-    final hoje = DateTime.now();
+    final hoje = relogio();
     final pedido = entender(
       _texto.text,
       widget.carteira.simulador(hoje),
       widget.carteira.listaDaPessoa,
       hoje,
+      valor: valor,
     );
     switch (pedido) {
       case Responder():
         HapticFeedback.selectionClick();
-        setState(() => _resposta = pedido);
+        setState(() {
+          _resposta = pedido;
+          _lancar = null;
+        });
       case null:
         _avisar(
           'Não entendi',
           'Diga o valor e onde foi, como "gastei 30 na padaria"',
         );
+      case Lancar(:final frase, :final perguntar)
+          when frase.valores.length > 1 || perguntar:
+        HapticFeedback.selectionClick();
+        FocusScope.of(context).unfocus(); // o teclado cobriria os botões
+        final nome = frase.descricao.isEmpty ? 'Anotar' : frase.descricao;
+        setState(() {
+          _lancar = pedido;
+          _resposta = frase.valores.length > 1
+              ? Responder(nome, 'Qual destes é o valor?')
+              : Responder(
+                  '$nome: ${formatarDinheiro(frase.centavos)}',
+                  frase.ehEntrada
+                      ? 'Onde esse dinheiro entrou?'
+                      : 'De onde saiu esse dinheiro?',
+                );
+        });
       case Lancar() || Comprar():
         Navigator.pop<Pedido>(context, pedido);
     }
@@ -122,6 +149,36 @@ class _FolhaFalarState extends State<FolhaFalar> {
                   ),
                   const SizedBox(height: 20),
                 ],
+                if (_lancar case final l?) ...[
+                  if (l.frase.valores.length > 1)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 0, // a pílula já traz a folga do toque
+                      alignment: WrapAlignment.center,
+                      children: [
+                        for (final v in l.frase.valores)
+                          Pilula(
+                            formatarDinheiro(v),
+                            aoTocar: () => _enviar(v),
+                          ),
+                      ],
+                    )
+                  else
+                    EscolhaDePagamento(
+                      cartoes: widget.carteira.cartoes,
+                      atual: null,
+                      escolheu: false,
+                      estorno: l.frase.ehEntrada,
+                      semCartao: l.frase.ehEntrada
+                          ? 'Caiu na conta'
+                          : pagoNaHora,
+                      aoEscolher: (c) => Navigator.pop<Pedido>(
+                        context,
+                        Lancar(l.frase, cartao: c),
+                      ),
+                    ),
+                  const SizedBox(height: 20),
+                ],
                 TextField(
                   controller: _texto,
                   autofocus: !Aparelho.disponivel,
@@ -129,6 +186,12 @@ class _FolhaFalarState extends State<FolhaFalar> {
                   textCapitalization: TextCapitalization.sentences,
                   textInputAction: TextInputAction.send,
                   onSubmitted: (_) => _enviar(),
+                  // Mudou a frase: a pergunta de antes não vale mais.
+                  onChanged: (_) {
+                    if (_lancar != null) {
+                      setState(() => _resposta = _lancar = null);
+                    }
+                  },
                   style: letra(context, 16),
                   decoration: decorarCampo(
                     cores,
@@ -146,7 +209,7 @@ class _FolhaFalarState extends State<FolhaFalar> {
                 const SizedBox(height: 14),
                 Wrap(
                   spacing: 8,
-                  runSpacing: 8,
+                  runSpacing: 0, // a pílula já traz a folga do toque
                   children: [
                     for (final exemplo in const [
                       'Quanto posso gastar hoje?',

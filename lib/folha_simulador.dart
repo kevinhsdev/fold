@@ -38,7 +38,7 @@ class FolhaSimulador extends StatefulWidget {
 enum _Aberto { teclado, parcelas, pagamento }
 
 class _FolhaSimuladorState extends State<FolhaSimulador> with DigitaValor {
-  late final _simulador = widget.carteira.simulador(DateTime.now());
+  late Simulador _simulador = widget.carteira.simulador(relogio());
   _Aberto _aberto = _Aberto.teclado;
   late int _vezes = widget.vezes.clamp(1, Simulador.maximoDeVezes);
   String? _cartao;
@@ -82,7 +82,7 @@ class _FolhaSimuladorState extends State<FolhaSimulador> with DigitaValor {
     final depois = _simulador.simular(centavos, _vezes, cartao, e.dia);
     final resolve =
         agora.veredito == Veredito.naoCabe &&
-        depois.veredito != Veredito.naoCabe;
+        const [Veredito.cabe, Veredito.aperta].contains(depois.veredito);
     return 'Espere até dia ${e.dia.day}: você só paga em ${e.vence.day} de ${nomeDoMes(e.vence)}${resolve ? ', e aí cabe' : ''}.';
   }
 
@@ -99,6 +99,7 @@ class _FolhaSimuladorState extends State<FolhaSimulador> with DigitaValor {
       centavos: centavos,
       vezes: _vezes,
       cartao: _pagamento?.codigo,
+      pago: _escolheu || _pagamento != null,
     ));
   }
 
@@ -111,6 +112,12 @@ class _FolhaSimuladorState extends State<FolhaSimulador> with DigitaValor {
       autofocus: true,
       onKeyEvent: tecla,
       child: Folha(
+        rodape: BotaoPrincipal(
+          'Comprei, pode lançar',
+          rotulo: 'Comprei',
+          discreto: centavos == 0,
+          aoTocar: _comprar,
+        ),
         child: Column(
           children: [
             TopoDaFolha(
@@ -148,14 +155,24 @@ class _FolhaSimuladorState extends State<FolhaSimulador> with DigitaValor {
                     resultado,
                     centavos: centavos,
                     vezes: _vezes,
-                    aprendendo: _simulador.diaADia == null,
+                    falta: _simulador.falta,
                     metas: widget.carteira.metas,
                     semLimite:
                         cartao != null &&
                         !_simulador.temLimite(cartao, centavos),
                   ),
-                  const SizedBox(height: 12),
-                  _Meses(resultado),
+                  if (_simulador.falta case final falta?) ...[
+                    BotaoDoQueFalta(
+                      widget.carteira,
+                      falta,
+                      aoInformar: () => setState(
+                        () => _simulador = widget.carteira.simulador(relogio()),
+                      ),
+                    ),
+                  ] else ...[
+                    const SizedBox(height: 12),
+                    _Meses(resultado),
+                  ],
                   if (_espera(cartao, resultado) case final dica?)
                     Padding(
                       padding: const EdgeInsets.only(top: 12),
@@ -177,7 +194,7 @@ class _FolhaSimuladorState extends State<FolhaSimulador> with DigitaValor {
                   const SizedBox(height: 14),
                   Wrap(
                     spacing: 8,
-                    runSpacing: 8,
+                    runSpacing: 0, // a pílula já traz a folga do toque
                     alignment: WrapAlignment.center,
                     children: [
                       Pilula(
@@ -255,15 +272,6 @@ class _FolhaSimuladorState extends State<FolhaSimulador> with DigitaValor {
                 },
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: BotaoPrincipal(
-                'Comprei, pode lançar',
-                rotulo: 'Comprei',
-                discreto: centavos == 0,
-                aoTocar: _comprar,
-              ),
-            ),
           ],
         ),
       ),
@@ -275,19 +283,19 @@ class _FolhaSimuladorState extends State<FolhaSimulador> with DigitaValor {
 class _Resposta extends StatelessWidget {
   final Simulacao r;
   final int centavos, vezes;
-  final bool aprendendo, semLimite;
+  final Falta? falta;
+  final bool semLimite;
   final List<Meta> metas;
   const _Resposta(
     this.r, {
     required this.centavos,
     required this.vezes,
-    required this.aprendendo,
+    required this.falta,
     required this.semLimite,
     required this.metas,
   });
 
-  String _mes(DateTime m) =>
-      m.year == DateTime.now().year || r.meses.length <= 12
+  String _mes(DateTime m) => m.year == relogio().year || r.meses.length <= 12
       ? nomeDoMes(m)
       : '${nomeDoMes(m)} de ${m.year}';
 
@@ -295,6 +303,7 @@ class _Resposta extends StatelessWidget {
     if (centavos == 0) return 'Digite o valor e veja se cabe';
     if (semLimite) return 'Passa do limite do cartão';
     return switch (r.veredito) {
+      Veredito.naoSei => 'Ainda não sei dizer',
       Veredito.cabe => 'Cabe',
       Veredito.aperta => 'Cabe, mas aperta em ${_mes(r.mes)}',
       Veredito.naoCabe when r.jaFaltava =>
@@ -306,20 +315,21 @@ class _Resposta extends StatelessWidget {
 
   String get _motivo {
     if (centavos == 0) {
-      return aprendendo
-          ? 'Por enquanto conto só as contas marcadas. Com um mês completo de gastos, conto também o seu dia a dia.'
-          : 'Já conto suas contas, faturas, metas e o que você costuma gastar.';
+      return 'Conto suas contas, faturas, metas e o que você costuma gastar.';
     }
+    if (r.veredito == Veredito.naoSei) return explicarFalta(falta!);
     if (r.veredito != Veredito.naoCabe) {
       return 'No mês mais apertado, ${_mes(r.mes)}, ainda sobram ${formatarDinheiro(r.sobra).replaceAll(' ', '\u00a0')}.';
     }
-    final com = metas.where((m) => m.porMes(DateTime.now()) != null).toList();
+    final com = metas.where((m) => m.porMes(relogio()) != null).toList();
     final atraso = '${r.atraso} ${r.atraso == 1 ? 'mês' : 'meses'}';
     return [
-      if (r.vezesQueCabem == null)
+      if (falta != null)
+        'E isso sem contar o que você gasta no dia a dia.'
+      else if (r.vezesQueCabem == null)
         r.quandoCabe == null
             ? 'Nem em 12x. Melhor esperar.'
-            : 'Se esperar, caberia em ${nomeDoMes(r.quandoCabe!)}${r.quandoCabe!.year == DateTime.now().year ? '' : ' de ${r.quandoCabe!.year}'}.',
+            : 'Se esperar, caberia em ${nomeDoMes(r.quandoCabe!)}${r.quandoCabe!.year == relogio().year ? '' : ' de ${r.quandoCabe!.year}'}.',
       if (r.atraso > 0)
         com.length == 1
             ? 'Assim, "${com.single.nome}" atrasa $atraso.'
@@ -332,7 +342,10 @@ class _Resposta extends StatelessWidget {
   Widget build(BuildContext context) {
     final cores = Cores.de(context);
     final naoCabe = semLimite || r.veredito == Veredito.naoCabe;
-    final (icone, cor) = centavos == 0
+    final (
+      icone,
+      cor,
+    ) = centavos == 0 || r.veredito == Veredito.naoSei && !semLimite
         ? (Icons.help_rounded, cores.tintaSuave)
         : naoCabe
         ? (Icons.cancel_rounded, cores.gasto)
@@ -472,6 +485,99 @@ class _Meses extends StatelessWidget {
   }
 }
 
+// ------------------------- O QUE FALTA SABER -------------------------
+
+String explicarFalta(Falta falta) => switch (falta) {
+  Falta.saldo => 'Falta saber quanto você tem no banco hoje.',
+  Falta.gasto =>
+    'Falta saber quanto você gasta por mês com mercado, transporte e lazer.',
+};
+
+// Resolve na hora o que falta para a previsão valer.
+class BotaoDoQueFalta extends StatelessWidget {
+  final Carteira carteira;
+  final Falta falta;
+  final VoidCallback? aoInformar;
+  const BotaoDoQueFalta(
+    this.carteira,
+    this.falta, {
+    super.key,
+    this.aoInformar,
+  });
+
+  @override
+  Widget build(BuildContext context) => Pilula(
+    falta == Falta.saldo
+        ? 'Informar quanto tenho no banco'
+        : 'Informar quanto gasto por mês',
+    aberta: true,
+    aoTocar: () async {
+      await subirPorCima<void>(
+        context,
+        falta == Falta.saldo ? FolhaSaldo(carteira) : FolhaGasto(carteira),
+      );
+      aoInformar?.call();
+    },
+  );
+}
+
+// "Mais ou menos" já serve: com três meses anotados, vale a média de verdade.
+class FolhaGasto extends StatefulWidget {
+  final Carteira carteira;
+  const FolhaGasto(this.carteira, {super.key});
+
+  @override
+  State<FolhaGasto> createState() => _FolhaGastoState();
+}
+
+class _FolhaGastoState extends State<FolhaGasto> with DigitaValor {
+  @override
+  void initState() {
+    super.initState();
+    centavos = widget.carteira.gastoPorMes ?? 0;
+  }
+
+  void _salvar() {
+    if (centavos == 0) return recusar();
+    widget.carteira.informarGasto(centavos);
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    autofocus: true,
+    onKeyEvent: tecla,
+    child: Folha(
+      rodape: BotaoPrincipal('Salvar', aoTocar: _salvar),
+      child: Column(
+        children: [
+          const TopoDaFolha(
+            centro: TituloDaFolha('Quanto você gasta por mês?'),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+            child: Text(
+              'Mais ou menos: mercado, transporte, lazer. Contas fixas, como o aluguel, ficam de fora.',
+              textAlign: TextAlign.center,
+              style: letra(context, 14, suave: true).copyWith(height: 1.45),
+            ),
+          ),
+          const SizedBox(height: 8),
+          ValorGrande(centavos: centavos, erros: erros),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            child: Teclado(
+              aoDigitar: digitar,
+              aoVoltar: voltar,
+              aoLimpar: () => voltar(tudo: true),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 // ----------------------------- POR QUÊ? ------------------------------
 
 // Cada linha da conta do "livre para gastar hoje". Nada de número mágico.
@@ -483,7 +589,7 @@ class FolhaLivre extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: carteira,
     builder: (context, _) {
-      final hoje = DateTime.now();
+      final hoje = relogio();
       final simulador = carteira.simulador(hoje);
       final l = simulador.livre;
       final temRenda = simulador.panorama.fixas.any((f) => f.ehEntrada);
@@ -553,7 +659,7 @@ class FolhaLivre extends StatelessWidget {
                   Text(
                     [
                       if (!temRenda)
-                        'Seu salário não está nas contas fixas, então não entrou aqui. Cadastre em Contas.',
+                        'Seu salário não está nas contas fixas, então não entrou aqui. Cadastre na aba Contas, em Contas fixas.',
                       if (porMes != null && porMes > 0)
                         'Você costuma gastar ${formatarDinheiro(porMes ~/ 30)} por dia.',
                       if (carteira.metas.isEmpty)
@@ -572,6 +678,15 @@ class FolhaLivre extends StatelessWidget {
                     aoTocar: () =>
                         subirPorCima<void>(context, FolhaSaldo(carteira)),
                   ),
+                  if (carteira.gastoPorMes != null) ...[
+                    const SizedBox(height: 8),
+                    BotaoPrincipal(
+                      'Mudar quanto gasto por mês',
+                      discreto: true,
+                      aoTocar: () =>
+                          subirPorCima<void>(context, FolhaGasto(carteira)),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -586,7 +701,14 @@ class FolhaLivre extends StatelessWidget {
 class FolhaSaldo extends StatefulWidget {
   final Carteira carteira;
   final Lado lado;
-  const FolhaSaldo(this.carteira, {super.key, this.lado = Lado.pessoal});
+  // Depois de importar: o saldo que o app manteve, para ela confirmar.
+  final int? continua;
+  const FolhaSaldo(
+    this.carteira, {
+    super.key,
+    this.lado = Lado.pessoal,
+    this.continua,
+  });
 
   @override
   State<FolhaSaldo> createState() => _FolhaSaldoState();
@@ -594,12 +716,131 @@ class FolhaSaldo extends StatefulWidget {
 
 class _FolhaSaldoState extends State<FolhaSaldo> with DigitaValor {
   bool _devendo = false;
+  late bool _digitar = widget.continua == null;
+  int? _certo; // o que ela disse que tem; daqui em diante, só as perguntas
+
+  // O que devia ter caído e não foi marcado, uma pergunta para cada conta. Se
+  // já caiu, está dentro do saldo que ela informou: contar outra vez liberaria
+  // um dinheiro que não existe.
+  late final _perguntas = () {
+    final porFixa = <String, List<Compromisso>>{};
+    for (final c
+        in widget.carteira.panorama(relogio(), widget.lado).entradasVencidas) {
+      (porFixa[c.fixa!.codigo] ??= []).add(c);
+    }
+    return porFixa.values.toList();
+  }();
+  final _cairam = <Compromisso>[];
+
+  void _acertar(int valor) {
+    _certo = valor;
+    if (_perguntas.isNotEmpty) return setState(() {});
+    widget.carteira
+      ..guardarTodos([for (final c in _cairam) c.fixa!.em(c.mes)])
+      ..acertarSaldo(valor, relogio(), widget.lado)
+      ..conferirSaldo(relogio(), widget.lado);
+    Navigator.pop(context);
+  }
+
+  void _responder(Iterable<Compromisso> cairam) {
+    _cairam.addAll(cairam);
+    _perguntas.removeAt(0);
+    _acertar(_certo!);
+  }
 
   @override
-  Widget build(BuildContext context) => Focus(
+  Widget build(BuildContext context) => _certo != null && _perguntas.isNotEmpty
+      ? _jaCaiu(_perguntas.first)
+      : _digitar
+      ? _teclado()
+      : _continua(widget.continua!);
+
+  Widget _pergunta({
+    required String titulo,
+    required String texto,
+    required String valor,
+    required List<Widget> botoes,
+  }) => Folha(
+    child: Column(
+      children: [
+        TopoDaFolha(centro: TituloDaFolha(titulo)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 8,
+            children: [
+              Text(
+                valor,
+                textAlign: TextAlign.center,
+                style: letra(context, 32, peso: 800),
+              ),
+              Text(
+                texto,
+                textAlign: TextAlign.center,
+                style: letra(context, 15, suave: true).copyWith(height: 1.45),
+              ),
+              const SizedBox(height: 8),
+              ...botoes,
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _continua(int saldo) => _pergunta(
+    titulo: 'Seu saldo mudou?',
+    valor: formatarDinheiro(saldo),
+    texto: widget.lado == Lado.trabalho
+        ? 'O que você trouxe é do passado, então o saldo de ${widget.carteira.nomeDoTrabalho} continua este. Está certo?'
+        : 'O que você trouxe é do passado, então seu saldo de hoje continua este. Está certo?',
+    botoes: [
+      BotaoPrincipal('Sim, continua', aoTocar: () => _acertar(saldo)),
+      BotaoPrincipal(
+        'Não, é outro valor',
+        discreto: true,
+        aoTocar: () => setState(() => _digitar = true),
+      ),
+    ],
+  );
+
+  Widget _jaCaiu(List<Compromisso> quais) {
+    final nome = quais.first.titulo;
+    final dia = quais.last.vencimento;
+    final varios = quais.length > 1;
+    return _pergunta(
+      titulo: 'Já caiu na conta?',
+      valor: formatarDinheiro(quais.fold(0, (s, c) => s + c.centavos)),
+      texto: varios
+          ? '"$nome" de ${nomeDoMes(quais.first.mes)} a ${nomeDoMes(quais.last.mes)} não está marcado como recebido. Esse dinheiro já está no saldo que você informou?'
+          : '"$nome" era para ${dia.day} de ${nomeDoMes(dia)} e não está marcado como recebido. Esse dinheiro já está no saldo que você informou?',
+      botoes: [
+        BotaoPrincipal('Já caiu', aoTocar: () => _responder(quais)),
+        if (varios)
+          BotaoPrincipal(
+            'Falta só o de ${nomeDoMes(quais.last.mes)}',
+            discreto: true,
+            aoTocar: () => _responder(quais.take(quais.length - 1)),
+          ),
+        BotaoPrincipal(
+          'Ainda não',
+          discreto: true,
+          aoTocar: () => _responder(const []),
+        ),
+      ],
+    );
+  }
+
+  Widget _teclado() => Focus(
     autofocus: true,
     onKeyEvent: tecla,
     child: Folha(
+      rodape: BotaoPrincipal(
+        'Acertar',
+        rotulo: 'Acertar saldo',
+        aoTocar: () => _acertar(_devendo ? -centavos : centavos),
+      ),
       child: Column(
         children: [
           const TopoDaFolha(centro: TituloDaFolha('Acertar o saldo')),
@@ -628,22 +869,6 @@ class _FolhaSaldoState extends State<FolhaSaldo> with DigitaValor {
               aoDigitar: digitar,
               aoVoltar: voltar,
               aoLimpar: () => voltar(tudo: true),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: BotaoPrincipal(
-              'Acertar',
-              rotulo: 'Acertar saldo',
-              aoTocar: () {
-                widget.carteira.acertarSaldo(
-                  _devendo ? -centavos : centavos,
-                  DateTime.now(),
-                  // Sem separar, tudo é da pessoa.
-                  widget.lado,
-                );
-                Navigator.pop(context);
-              },
             ),
           ),
         ],

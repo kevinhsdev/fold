@@ -9,24 +9,45 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'aparelho.dart';
 import 'carteira.dart';
 
-enum EstadoDaConta { fora, enviando, emDia, semConexao, comErro, expirada }
+enum EstadoDaConta {
+  fora,
+  enviando,
+  emDia,
+  semConexao,
+  comErro,
+  expirada,
+  recusado, // um item só: o resto está salvo na conta
+  perguntar, // o servidor respondeu sem boa parte do que havia aqui
+}
 
 class Conta extends ChangeNotifier {
   final Carteira carteira;
   final String api; // vazio: esta versão do app não oferece conta
+  final bool mandaEmail; // o servidor consegue enviar o código da senha?
   final http.Client _cliente;
 
   EstadoDaConta estado = EstadoDaConta.fora;
   String? email;
   String? _token;
+  String? _id; // muda se a conta for apagada e criada de novo
+  // A resposta que apagaria muita coisa daqui, à espera da pessoa.
+  ({Envio envio, Map<String, dynamic> dados, int somem})? _suspeita;
+  int get somem => _suspeita?.somem ?? 0;
   Timer? _espera;
   Future<void>? _emAndamento;
   bool _encerrada = false;
+  final Future<void> Function()? aoSair; // o que não mora na carteira
 
-  Conta(this.carteira, {required this.api, http.Client? cliente})
-    : _cliente = cliente ?? http.Client() {
+  Conta(
+    this.carteira, {
+    required this.api,
+    this.mandaEmail = false,
+    this.aoSair,
+    http.Client? cliente,
+  }) : _cliente = cliente ?? http.Client() {
     // Junta mudanças seguidas num envio só.
     carteira.aoMudar = () => _agendar(const Duration(milliseconds: 800));
   }
@@ -39,11 +60,40 @@ class Conta extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     final salva = prefs.getString('conta');
     if (salva == null) return;
-    final mapa = jsonDecode(salva) as Map<String, dynamic>;
-    email = mapa['email'] as String;
-    _token = mapa['token'] as String?;
+    // A chave que a 3.2 deixou no armazenamento comum vai para o cofre.
+    if (await _lerSessao(salva) && Aparelho.disponivel) await _guardarSessao();
     if (_token == null) return _mudar(EstadoDaConta.expirada);
     await sincronizar();
+  }
+
+  // Devolve se a chave ainda estava fora do cofre. Se o cofre não abrir (um
+  // celular novo, por exemplo), pede a senha de novo, e os dados ficam aqui.
+  Future<bool> _lerSessao(String salva) async {
+    final mapa = jsonDecode(salva) as Map<String, dynamic>;
+    final solta = mapa['token'] as String?;
+    final chave =
+        solta ?? (mapa['cofre'] == true ? await Aparelho.lerChave() : null);
+    email = mapa['email'] as String;
+    _token = chave;
+    _id = mapa['id'] as String?;
+    return solta != null;
+  }
+
+  // A outra aba entrou, saiu ou renovou a sessão. Quem envia é ela.
+  Future<void> recarregar() async {
+    if (!disponivel) return;
+    final prefs = await SharedPreferences.getInstance();
+    final salva = prefs.getString('conta');
+    final antes = (email, _token);
+    if (salva == null) {
+      email = _token = _id = _suspeita = null;
+      _espera?.cancel();
+      if (antes.$1 != null) _mudar(EstadoDaConta.fora);
+      return;
+    }
+    await _lerSessao(salva);
+    if (antes == (email, _token)) return;
+    _mudar(_token == null ? EstadoDaConta.expirada : EstadoDaConta.emDia);
   }
 
   // Devolve a mensagem de erro, ou null se deu certo. Com nome, cria a conta.
@@ -77,20 +127,25 @@ class Conta extends ChangeNotifier {
   Future<bool> sair({bool mesmoAssim = false}) async {
     if (!mesmoAssim) {
       await sincronizar();
-      if (carteira.pendentes > 0) return false;
+      if (carteira.pendentes > 0 || _suspeita != null) return false;
     }
+    _suspeita = _id = null;
     _token = null; // nada mais sobe a partir daqui
     _espera?.cancel();
     await carteira.desconectar();
+    // Sem esperar: o Android demorar não pode prender ninguém na conta.
+    unawaited(aoSair?.call());
     email = null;
     await (await SharedPreferences.getInstance()).remove('conta');
+    await Aparelho.guardarChave(null);
     _mudar(EstadoDaConta.fora);
     return true;
   }
 
   // Nunca há dois envios ao mesmo tempo: quem chama no meio espera o atual.
   Future<void> sincronizar() {
-    if (_token == null) return Future.value();
+    // Enquanto ela não responder, nada vai nem vem.
+    if (_token == null || _suspeita != null) return Future.value();
     return _emAndamento ??= _sincronizar().whenComplete(
       () => _emAndamento = null,
     );
@@ -100,30 +155,107 @@ class Conta extends ChangeNotifier {
     _espera?.cancel();
     _mudar(EstadoDaConta.enviando);
     try {
+      // Primeiro vê como está lá, para juntar o que mudou nos dois lados.
+      if (carteira.precisaJuntar &&
+          !await _subir(carteira.prepararEnvio(so: const {}))) {
+        return;
+      }
       do {
-        final envio = carteira.prepararEnvio();
-        final resposta = await _enviar('/sincronizacao', envio.corpo);
-        // Fechou o app ou saiu da conta enquanto a resposta vinha.
-        if (_encerrada || _token == null) return;
-        if (resposta.statusCode >= 500) {
-          throw http.ClientException('Servidor fora do ar');
-        }
-        if (resposta.statusCode == 401) {
-          _token = null;
-          await _guardarSessao();
-          return _mudar(EstadoDaConta.expirada);
-        }
-        if (resposta.statusCode != 200) {
-          return _mudar(EstadoDaConta.comErro);
-        }
-        carteira.receber(envio, _ler(resposta) as Map<String, dynamic>);
-      } while (carteira.pendentes > 0);
-      _mudar(EstadoDaConta.emDia);
+        if (!await _subir(carteira.prepararEnvio())) return;
+      } while (carteira.temParaEnviar);
+      _mudar(
+        carteira.recusados.isEmpty
+            ? EstadoDaConta.emDia
+            : EstadoDaConta.recusado,
+      );
     } catch (_) {
       if (_token == null) return;
       _mudar(EstadoDaConta.semConexao);
       _agendar(const Duration(seconds: 30));
     }
+  }
+
+  // Devolve false se é para parar aqui.
+  Future<bool> _subir(Envio envio, [int tentativa = 1]) async {
+    final resposta = await _enviar('/sincronizacao', envio.corpo);
+    // Fechou o app ou saiu da conta enquanto a resposta vinha.
+    if (_encerrada || _token == null) return false;
+    switch (resposta.statusCode) {
+      case 200:
+        return _aplicar(envio, _ler(resposta) as Map<String, dynamic>);
+      case 401:
+        _token = null;
+        await _guardarSessao();
+        _mudar(EstadoDaConta.expirada);
+        return false;
+      // Dois aparelhos gravaram no mesmo instante: é só mandar de novo.
+      case 409 when tentativa < 4:
+        await Future<void>.delayed(Duration(milliseconds: 300 * tentativa));
+        return _subir(envio, tentativa + 1);
+      case 400 || 413 || 422 when envio.chaves.isNotEmpty:
+        return _isolar(envio, resposta);
+      case >= 500:
+        throw http.ClientException('Servidor fora do ar');
+      default:
+        _mudar(EstadoDaConta.comErro);
+        _agendar(const Duration(minutes: 5));
+        return false;
+    }
+  }
+
+  // Um item fora das regras derruba o lote inteiro. Divide ao meio até achar
+  // qual é: ele fica só neste aparelho, com o motivo, e o resto sobe.
+  Future<bool> _isolar(Envio envio, http.Response resposta) async {
+    final chaves = envio.chaves;
+    if (chaves.length == 1) {
+      carteira.recusar(envio, _explicar(resposta));
+      return true;
+    }
+    final meio = chaves.length ~/ 2;
+    for (final parte in [chaves.take(meio), chaves.skip(meio)]) {
+      final menor = carteira.prepararEnvio(so: parte.toSet());
+      if (menor.chaves.isNotEmpty && !await _subir(menor)) return false;
+    }
+    return true;
+  }
+
+  Future<bool> _aplicar(Envio envio, Map<String, dynamic> dados) async {
+    // Resposta pela metade não é "a conta está vazia".
+    if (dados['lancamentos'] is! List) {
+      throw const FormatException('Resposta sem os lançamentos');
+    }
+    final id = dados['conta'] as String?;
+    final somem = carteira.sumiriam(
+      dados,
+      outraConta: _id != null && id != null && id != _id,
+    );
+    if (somem > 0) {
+      _suspeita = (envio: envio, dados: dados, somem: somem);
+      _mudar(EstadoDaConta.perguntar);
+      return false;
+    }
+    await _lembrarConta(id);
+    carteira.receber(envio, dados);
+    return true;
+  }
+
+  Future<void> _lembrarConta(String? id) async {
+    if (id == null || id == _id) return;
+    _id = id;
+    await _guardarSessao();
+  }
+
+  // Manter: o que falta lá sobe de novo. Senão, o aparelho fica igual à conta,
+  // e o que sai daqui fica numa cópia.
+  Future<void> responder({required bool manter}) async {
+    final suspeita = _suspeita;
+    if (suspeita == null) return;
+    final (:envio, :dados, somem: _) = suspeita;
+    manter ? carteira.reenviar(dados) : await carteira.guardarCopiaLocal();
+    _suspeita = null;
+    await _lembrarConta(dados['conta'] as String?);
+    carteira.receber(envio, dados);
+    await sincronizar();
   }
 
   // ------------------------ CUIDAR DA CONTA --------------------------
@@ -193,7 +325,9 @@ class Conta extends ChangeNotifier {
       final campos = erro['campos'] as Map<String, dynamic>?;
       if (campos != null && campos.isNotEmpty) {
         final MapEntry(:key, :value) = campos.entries.first;
-        return '${key[0].toUpperCase()}${key.substring(1)}: $value.';
+        // "guardar[3].descricao": só o fim interessa à pessoa.
+        final campo = key.split('.').last;
+        return '${campo[0].toUpperCase()}${campo.substring(1)}: $value.';
       }
       return erro['detail'] as String;
     } catch (_) {
@@ -201,10 +335,22 @@ class Conta extends ChangeNotifier {
     }
   }
 
-  // ponytail: o token fica no armazenamento comum do app. Antes de publicar
-  // nas lojas, trocar por flutter_secure_storage.
-  Future<void> _guardarSessao() async => (await SharedPreferences.getInstance())
-      .setString('conta', jsonEncode({'email': email, 'token': _token}));
+  // No Android a chave fica no cofre do aparelho, e só sai do lugar antigo
+  // depois de o cofre confirmar. Se ele falhar, ou no site, fica onde sempre
+  // ficou: melhor do que desconectar a pessoa.
+  Future<void> _guardarSessao() async {
+    final chave = _token;
+    final noCofre = await Aparelho.guardarChave(chave) && chave != null;
+    await (await SharedPreferences.getInstance()).setString(
+      'conta',
+      jsonEncode({
+        'email': email,
+        'token': noCofre ? null : chave,
+        if (noCofre) 'cofre': true,
+        'id': ?_id,
+      }),
+    );
+  }
 
   void _mudar(EstadoDaConta novo) {
     if (_encerrada) return;

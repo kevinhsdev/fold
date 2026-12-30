@@ -155,7 +155,7 @@ class _Moeda extends StatelessWidget {
 class _Selo extends StatelessWidget {
   final IconData icone;
   final Color cor;
-  const _Selo(this.icone, this.cor);
+  const _Selo(this.icone, this.cor, {super.key});
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -508,6 +508,56 @@ Widget cenaDoSaldo() => Cena((context, s) {
         ),
         opacidade: _parte(s, 0.5 + i * 0.1, 0.7 + i * 0.1),
       ),
+  ];
+});
+
+// Os gastos do mês vão para a sacola; com a resposta, ela fecha a conta.
+Widget cenaDoGasto(bool respondeu) => Cena((context, s) {
+  final cores = Cores.de(context);
+  const assuntos = ['Alimentação', 'Transporte', 'Lazer', 'Saúde'];
+  const lugares = [(52.0, 70.0), (112.0, 30.0), (208.0, 30.0), (268.0, 70.0)];
+  final t = _ciclo(s);
+  final entra = _parte(s, 0, 0.7, Curves.easeOutBack);
+  return [
+    for (final (i, (x, y)) in lugares.indexed)
+      if (_parte(t, 0.12 + i * 0.13, 0.36 + i * 0.13, Curves.easeInOut)
+          case final v)
+        _em(
+          x + (160 - x) * v,
+          y + (132 - y) * v * v + 3 * _boia(s, i * 1.3),
+          44,
+          44,
+          _Selo(iconeDe(assuntos[i]), corDe(assuntos[i])),
+          escala: _parte(s, 0.2 + i * 0.1, 0.8 + i * 0.1) * (1 - 0.6 * v),
+          opacidade: respondeu ? 0 : (1 - v) * 4,
+        ),
+    _em(
+      160,
+      132,
+      120,
+      120,
+      AnimatedSwitcher(
+        duration: duracao(context, 260),
+        switchInCurve: curvaSaida,
+        child: _Selo(
+          respondeu ? Icons.check_rounded : Icons.shopping_basket_rounded,
+          respondeu ? cores.entrada : _laranja,
+          key: ValueKey(respondeu),
+        ),
+      ),
+      escala: entra,
+    ),
+    // O que era solto vira uma lista curta, com o tamanho de cada gasto.
+    if (respondeu)
+      for (final (i, x) in const [52.0, 268.0, 52.0, 268.0].indexed)
+        _em(
+          x,
+          i < 2 ? 100 : 164,
+          48,
+          48,
+          _Selo(iconeDe(assuntos[i]), corDe(assuntos[i])),
+          escala: _parte(s, 0.1 + i * 0.08, 0.6 + i * 0.08),
+        ),
   ];
 });
 

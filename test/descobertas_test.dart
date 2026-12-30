@@ -251,7 +251,9 @@ void main() {
     expect(c.metas.single.guardado, 0);
     expect(c.metas.single.prazo, DateTime(2028));
     // O IPVA não é gasto do dia a dia: não puxa a média para cima.
-    expect(c.simulador(DateTime(2027, 1, 10)).diaADia, 0);
+    expect(c.simulador(DateTime(2027, 1, 10)).diaADia, null);
+    c.guardarTodos([gasto('Pão', 100, DateTime(2026, 12, 2))]);
+    expect(c.simulador(DateTime(2027, 1, 10)).diaADia, 10000);
   });
 
   group('no simulador', () {

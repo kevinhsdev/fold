@@ -4,6 +4,7 @@
 // =====================================================================
 
 import 'package:material_ui/material_ui.dart';
+import 'carteira.dart';
 import 'componentes.dart';
 import 'tema.dart';
 
@@ -50,7 +51,6 @@ class _MarcoState extends State<Marco> {
 class Passo {
   final String titulo, texto;
   final List<String> alvos; // sem nenhum, a explicação fica no meio da tela
-  final List<(IconData, String, String)> itens;
   final int? aba;
   final bool tocar; // o dedo passa pelo destaque
   final bool exige; // só segue quando o primeiro alvo estiver pronto
@@ -61,7 +61,6 @@ class Passo {
     this.titulo,
     this.texto, {
     this.alvos = const [],
-    this.itens = const [],
     this.aba,
     this.tocar = false,
     this.exige = false,
@@ -74,12 +73,13 @@ class Passo {
 class Tutorial extends StatefulWidget {
   final List<Passo> passos;
   final ValueChanged<int> aoMudarAba;
-  final VoidCallback aoTerminar;
+  final VoidCallback aoTerminar, aoFecharFolha;
   const Tutorial(
     this.passos, {
     super.key,
     required this.aoMudarAba,
     required this.aoTerminar,
+    required this.aoFecharFolha,
   });
 
   @override
@@ -91,6 +91,7 @@ class _TutorialState extends State<Tutorial>
   late final _luz = AnimationController(vsync: this);
   int _atual = 0;
   bool _pronto = false;
+  bool _jaFeito = false; // voltou a um passo que já tinha feito
   List<Rect> _alvos = []; // onde o destaque está agora
   Rect? _antes; // de onde ele veio
   Passo get _passo => widget.passos[_atual];
@@ -113,13 +114,21 @@ class _TutorialState extends State<Tutorial>
   void _ir(int n) {
     if (n >= widget.passos.length) return widget.aoTerminar();
     _antes = _alvos.firstOrNull;
-    setState(() => _atual = n);
+    setState(() {
+      _atual = n;
+      _jaFeito = _passo.feito?.call() ?? false;
+    });
     if (_passo.aba case final aba?) widget.aoMudarAba(aba);
     _luz
       ..duration = duracao(context, 420)
       ..forward(from: 0);
     WidgetsBinding.instance.addPostFrameCallback((_) => _trazerParaVista(n));
   }
+
+  // Sair da folha para trás é fechá-la: quem percebe e volta o passo é _olhar.
+  void _voltar() => _passo.naFolha && !widget.passos[_atual - 1].naFolha
+      ? widget.aoFecharFolha()
+      : _ir(_atual - 1);
 
   // As listas só montam o que está perto da vista: rola até o alvo existir.
   Future<void> _trazerParaVista(int n) async {
@@ -136,10 +145,12 @@ class _TutorialState extends State<Tutorial>
     }
     // A lista só descobre o próprio tamanho conforme rola, e pode parar antes
     // do alvo: insiste até ele não sair mais do lugar.
-    for (Rect? antes; mounted && _atual == n;) {
+    for (Rect? antes; _atual == n;) {
+      if (!mounted) return;
       final alvo = Marco.de(nome);
       final area = _areaDe(nome);
-      if (alvo == null || area == null || area == antes) return;
+      if (alvo == null || !alvo.mounted) return;
+      if (area == null || area == antes) return;
       antes = area;
       final alto = area.height > MediaQuery.sizeOf(context).height * 0.5;
       await Scrollable.ensureVisible(
@@ -172,16 +183,13 @@ class _TutorialState extends State<Tutorial>
   void _olhar(Duration _) {
     if (!mounted) return;
     final passo = _passo;
-    if (passo.feito?.call() ?? false) {
+    if (!_jaFeito && (passo.feito?.call() ?? false)) {
       _ir(_atual + 1);
     } else if (passo.naFolha && !Marco.visto('salvar')) {
       // Fechou a folha no meio: volta para o passo que a abre.
       _ir(widget.passos.lastIndexWhere((p) => !p.naFolha, _atual));
     }
-    final alvos = [
-      for (final nome in _passo.alvos)
-        if (_areaDe(nome) case final area?) area,
-    ];
+    final alvos = [for (final nome in _passo.alvos) ?_areaDe(nome)];
     final pronto =
         !_passo.exige || Marco.estaPronto(_passo.alvos.firstOrNull ?? '');
     if (pronto != _pronto || !_iguais(alvos, _alvos)) {
@@ -228,42 +236,46 @@ class _TutorialState extends State<Tutorial>
     final tela = MediaQuery.sizeOf(context);
     // Na tela de fora do Z Flip não cabe explicação: espera abrir.
     if (tela.width < 480 && tela.height < 480) return const SizedBox.shrink();
-    return Material(
-      type: MaterialType.transparency,
-      child: AnimatedBuilder(
-        animation: _luz,
-        builder: (context, _) {
-          final t = curvaFolha.transform(_luz.value);
-          final furos = [
-            for (final alvo in _alvos)
-              Rect.lerp(_antes ?? alvo.inflate(40), alvo, t)!,
-          ];
-          return Stack(
-            children: [
-              // Fora do destaque nada responde; dentro, só quando é para tocar.
-              Positioned.fill(
-                child: ClipPath(
-                  clipper: _Fora(_passo.tocar ? furos : const []),
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {},
-                    onVerticalDragStart: (_) {},
-                    onHorizontalDragStart: (_) {},
-                    excludeFromSemantics: true,
+    // O leitor de tela só alcança o que está atrás quando é para tocar lá.
+    return BlockSemantics(
+      blocking: !_passo.tocar,
+      child: Material(
+        type: MaterialType.transparency,
+        child: AnimatedBuilder(
+          animation: _luz,
+          builder: (context, _) {
+            final t = curvaFolha.transform(_luz.value);
+            final furos = [
+              for (final alvo in _alvos)
+                Rect.lerp(_antes ?? alvo.inflate(40), alvo, t)!,
+            ];
+            return Stack(
+              children: [
+                // Fora do destaque nada responde; dentro, só quando é para tocar.
+                Positioned.fill(
+                  child: ClipPath(
+                    clipper: _Fora(_passo.tocar ? furos : const []),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {},
+                      onVerticalDragStart: (_) {},
+                      onHorizontalDragStart: (_) {},
+                      excludeFromSemantics: true,
+                    ),
                   ),
                 ),
-              ),
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: CustomPaint(
-                    painter: _Sombra(furos, tocar: _passo.tocar),
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      painter: _Sombra(furos, tocar: _passo.tocar),
+                    ),
                   ),
                 ),
-              ),
-              _explicacao(context, t),
-            ],
-          );
-        },
+                _explicacao(context, t),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -312,10 +324,104 @@ class _TutorialState extends State<Tutorial>
     );
   }
 
+  Widget _discreto(String texto, VoidCallback aoTocar, {String? rotulo}) =>
+      Toque(
+        aoTocar: aoTocar,
+        rotulo: rotulo ?? texto,
+        raio: 22,
+        child: Container(
+          height: 44,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Text(texto, style: letra(context, 13, suave: true)),
+        ),
+      );
+
   Widget _balao(BuildContext context) {
     final cores = Cores.de(context);
     final passo = _passo;
     final fim = _atual == widget.passos.length - 1;
+    final texto = Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Semantics(
+        key: ValueKey(_atual),
+        liveRegion: true,
+        container: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(passo.titulo, style: letra(context, 18, peso: 800)),
+            const SizedBox(height: 4),
+            Text(
+              passo.texto,
+              style: letra(context, 15, peso: 500).copyWith(height: 1.4),
+            ),
+          ],
+        ),
+      ),
+    );
+    // Em tela estreita ou com letra grande, a ação desce de linha.
+    final rodape = SizedBox(
+      width: double.infinity,
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${_atual + 1} de ${widget.passos.length}',
+                style: letra(context, 13, suave: true),
+              ),
+              const SizedBox(width: 4),
+              // No último o gasto já foi salvo: não há para onde voltar.
+              if (_atual > 0 && !fim) _discreto('Voltar', _voltar),
+              if (!fim)
+                _discreto('Pular', widget.aoTerminar, rotulo: 'Pular tutorial'),
+            ],
+          ),
+          if (passo.feito != null && !_jaFeito)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Text(
+                'Toque no destaque',
+                style: letra(context, 13, peso: 700, cor: cores.entrada),
+              ),
+            )
+          else if (!_pronto)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Text(
+                'Toque nos números',
+                style: letra(context, 13, peso: 700, cor: cores.entrada),
+              ),
+            )
+          else
+            Toque(
+              aoTocar: () => _ir(_atual + 1),
+              rotulo: passo.botao,
+              raio: 22,
+              child: Container(
+                height: 44,
+
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                decoration: BoxDecoration(
+                  color: cores.tinta,
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Center(
+                  widthFactor: 1,
+                  child: Text(
+                    passo.botao,
+                    style: letra(context, 14, peso: 700, cor: cores.fundo),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
     return Container(
       decoration: BoxDecoration(
         color: cores == Cores.escuro ? cores.relevo : cores.superficie,
@@ -329,128 +435,25 @@ class _TutorialState extends State<Tutorial>
         ],
       ),
       padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: Semantics(
-                key: ValueKey(_atual),
-                liveRegion: true,
-                container: true,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(passo.titulo, style: letra(context, 18, peso: 800)),
-                    const SizedBox(height: 4),
-                    Text(
-                      passo.texto,
-                      style: letra(
-                        context,
-                        15,
-                        peso: 500,
-                      ).copyWith(height: 1.4),
-                    ),
-                    for (final (icone, nome, texto) in passo.itens)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 14),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(icone, size: 22, color: cores.entrada),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    nome,
-                                    style: letra(context, 15, peso: 800),
-                                  ),
-                                  Text(
-                                    texto,
-                                    style: letra(
-                                      context,
-                                      14,
-                                      peso: 500,
-                                      suave: true,
-                                    ).copyWith(height: 1.4),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Text(
-                  '${_atual + 1} de ${widget.passos.length}',
-                  style: letra(context, 13, suave: true),
-                ),
-                const SizedBox(width: 4),
-                if (!fim)
-                  Toque(
-                    aoTocar: widget.aoTerminar,
-                    rotulo: 'Pular tutorial',
-                    raio: 22,
-                    child: Container(
-                      height: 44,
-                      alignment: Alignment.center,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: Text(
-                        'Pular',
-                        style: letra(context, 13, suave: true),
-                      ),
-                    ),
-                  ),
-                const Spacer(),
-                if (passo.feito != null)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: Text(
-                      'Toque no destaque',
-                      style: letra(context, 13, peso: 700, cor: cores.entrada),
-                    ),
-                  )
-                else if (!_pronto)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: Text(
-                      'Toque nos números',
-                      style: letra(context, 13, peso: 700, cor: cores.entrada),
-                    ),
-                  )
-                else
-                  Toque(
-                    aoTocar: () => _ir(_atual + 1),
-                    rotulo: passo.botao,
-                    raio: 22,
-                    child: Container(
-                      height: 44,
-                      alignment: Alignment.center,
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      decoration: BoxDecoration(
-                        color: cores.tinta,
-                        borderRadius: BorderRadius.circular(22),
-                      ),
-                      child: Text(
-                        passo.botao,
-                        style: letra(context, 14, peso: 700, cor: cores.fundo),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ),
+      child: LayoutBuilder(
+        builder: (context, espaco) {
+          const vao = SizedBox(height: 10);
+          final tudo = espaco.maxHeight < 170;
+          final coluna = Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (tudo)
+                texto
+              else
+                Flexible(child: SingleChildScrollView(child: texto)),
+              vao,
+              rodape,
+            ],
+          );
+          // O texto rola, o botão fica à vista; sem altura para isso, rola tudo.
+          return tudo ? SingleChildScrollView(child: coluna) : coluna;
+        },
       ),
     );
   }
@@ -503,23 +506,17 @@ class _Sombra extends CustomPainter {
   bool shouldRepaint(_Sombra antigo) => true;
 }
 
-// O caminho de quem abre o app para entender o próprio dinheiro: primeiro
-// quanto dá para gastar, depois lançar, conferir, planejar e guardar.
+// Só o que faz o app funcionar: ver quanto dá para gastar e anotar um gasto.
+// Cada aba se explica quando ela abrir pela primeira vez (DicaDaAba).
 List<Passo> passosDoFold({required bool Function() lancou}) => [
   const Passo(
-    'Vamos dar uma volta',
-    'São uns três minutos. Os números que você vai ver são de mentira, então pode mexer sem medo: os seus dados ficam intocados.',
-    aba: 0,
-    botao: 'Vamos',
-  ),
-  const Passo(
     'Olhe aqui primeiro',
-    'É quanto você pode gastar hoje sem faltar para as contas e faturas que ainda vão vencer. Todo dia ele se refaz sozinho.',
+    'É quanto você pode gastar hoje sem faltar para as contas e faturas que vão vencer. Estes números são de mentira: pode mexer sem medo.',
     alvos: ['livre'],
     aba: 0,
   ),
   Passo(
-    'Agora, um gasto de exemplo',
+    'Anote um gasto',
     'Comprou algo? É sempre neste botão. Toque nele.',
     alvos: const ['mais'],
     aba: 0,
@@ -534,25 +531,10 @@ List<Passo> passosDoFold({required bool Function() lancou}) => [
     exige: true,
     naFolha: true,
   ),
-  const Passo(
-    'Com o que foi?',
-    'Escolha o assunto do gasto. É assim que o Fold descobre para onde vai o seu dinheiro.',
-    alvos: ['categoria'],
-    tocar: true,
-    naFolha: true,
-  ),
   Passo(
     'De onde saiu?',
-    'Todo gasto sai de algum lugar. Toque em Cartão para dizer de onde.',
-    alvos: const ['cartao'],
-    tocar: true,
-    naFolha: true,
-    feito: () => Marco.visto('pagamento'),
-  ),
-  Passo(
-    'Escolha uma opção',
-    'No cartão de crédito, a compra vai para a fatura certa. No dinheiro, Pix ou débito, sai na hora.',
-    alvos: const ['pagamento'],
+    'Toque em Cartão e escolha. No crédito, a compra vai para a fatura certa. No Pix, sai na hora.',
+    alvos: const ['cartao', 'pagamento'],
     tocar: true,
     naFolha: true,
     feito: () => Marco.estaPronto('cartao'),
@@ -567,79 +549,65 @@ List<Passo> passosDoFold({required bool Function() lancou}) => [
   ),
   const Passo(
     'Está anotado',
-    'Seu gasto entrou na lista do dia. Errou? Toque nele para corrigir ou apagar.',
+    'Errou? Toque no gasto para corrigir ou apagar. Quando você abrir as outras abas, eu explico cada uma.',
     alvos: ['recem'],
-    aba: 0,
-  ),
-  const Passo(
-    'O mês em dois números',
-    'Quanto entrou e quanto saiu. Se saiu mais do que entrou, algo precisa mudar no mês que vem.',
-    alvos: ['mes'],
-    aba: 0,
-  ),
-  const Passo(
-    'Todos os seus cartões',
-    'A aba Cartões junta todos os bancos. Passe o dedo ou toque em outro cartão, e a fatura dele aparece logo abaixo.',
-    alvos: ['pilha'],
-    aba: 1,
-  ),
-  const Passo(
-    'As contas do mês',
-    'Na aba Contas ficam as contas fixas e as faturas. Pagou uma? Toque no círculo ao lado dela: verde quer dizer que está em dia.',
-    alvos: ['vencer'],
-    aba: 2,
-  ),
-  const Passo(
-    'Para onde foi o dinheiro',
-    'A aba Análise separa os gastos por assunto. Procure a maior fatia: cortar um pouco ali vale mais do que cortar tudo no resto.',
-    alvos: ['rosca'],
-    aba: 3,
-  ),
-  const Passo(
-    'Ponha um limite',
-    'Escolha o máximo por mês para um assunto, e o Fold avisa antes de você passar.',
-    alvos: ['limites'],
-    aba: 3,
-  ),
-  const Passo(
-    'Guarde com um motivo',
-    'Em Metas, diga o que quer e até quando. O Fold calcula quanto separar por mês e já tira isso do livre para gastar.',
-    alvos: ['metas'],
-    aba: 4,
-  ),
-  const Passo(
-    'Na dúvida, pergunte antes',
-    'Vai comprar algo grande? Aqui você vê se cabe no bolso, à vista ou parcelado, antes de pagar.',
-    alvos: ['ese'],
-    aba: 0,
-  ),
-  const Passo(
-    'Não quer digitar tudo?',
-    'Traga o extrato do banco, a fatura ou a sua planilha por este botão.',
-    alvos: ['importar'],
-    aba: 0,
-  ),
-  const Passo(
-    'Sua rotina',
-    'Três hábitos bastam para ter o dinheiro na mão:',
-    itens: [
-      (
-        Icons.today_rounded,
-        'Todo dia',
-        'Veja o livre para gastar e lance o que comprou.',
-      ),
-      (
-        Icons.event_available_rounded,
-        'Toda semana',
-        'Abra Contas e marque o que já pagou.',
-      ),
-      (
-        Icons.pie_chart_rounded,
-        'No fim do mês',
-        'Abra Análise, ache a maior fatia e ajuste um limite.',
-      ),
-    ],
     aba: 0,
     botao: 'Ir para o meu Fold',
   ),
 ];
+
+// A explicação de uma aba, na primeira vez que ela é aberta.
+class DicaDaAba extends StatelessWidget {
+  final Carteira carteira;
+  final int aba;
+  const DicaDaAba(this.carteira, this.aba, {super.key});
+
+  static const _textos = {
+    1: (
+      'Todos os seus cartões',
+      'Cadastre os de qualquer banco. Passe o dedo para trocar de cartão, e a fatura dele aparece embaixo.',
+    ),
+    2: (
+      'O que vence no mês',
+      'Pagou uma conta? Toque no círculo ao lado dela. O que se repete todo mês fica em Organizar, mais abaixo.',
+    ),
+    3: (
+      'Para onde foi o dinheiro',
+      'Toque numa categoria para ver as compras. Em Limites, escolha o máximo por mês, e o app mostra quando chegar perto.',
+    ),
+    4: (
+      'Guarde com um motivo',
+      'Diga o que quer e até quando. O Fold calcula quanto separar por mês e já tira isso do livre para gastar.',
+    ),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    if (!carteira.temDica(aba)) return const SizedBox.shrink();
+    final (titulo, texto) = _textos[aba]!;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Cartao(
+        recuo: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(titulo, style: letra(context, 17, peso: 800)),
+            const SizedBox(height: 4),
+            Text(
+              texto,
+              style: letra(
+                context,
+                14,
+                peso: 500,
+                suave: true,
+              ).copyWith(height: 1.45),
+            ),
+            const SizedBox(height: 8),
+            Pilula('Entendi', aoTocar: () => carteira.viuDica(aba)),
+          ],
+        ),
+      ),
+    );
+  }
+}

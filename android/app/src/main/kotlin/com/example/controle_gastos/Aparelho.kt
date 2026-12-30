@@ -1,11 +1,15 @@
 package com.example.controle_gastos
 
+import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
+import android.provider.Settings
 import android.speech.RecognizerIntent
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.FileProvider
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -15,11 +19,14 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.IOException
 
-// O que só o celular faz, para lib/aparelho.dart: ouvir e ler a etiqueta.
+// O que só o celular faz, para lib/aparelho.dart: ouvir, ler a etiqueta,
+// guardar arquivo, lembrar das contas e proteger a chave da conta.
 // Tanto a voz quanto a foto usam os apps do próprio celular. Por isso o Fold
 // não pede acesso ao microfone nem à câmera.
 class Aparelho(private val tela: Activity) : MethodChannel.MethodCallHandler {
     private var resposta: MethodChannel.Result? = null
+    private var texto = "" // o arquivo a guardar, à espera de um lugar
+    private var permissao: MethodChannel.Result? = null
 
     override fun onMethodCall(chamada: MethodCall, resposta: MethodChannel.Result) {
         when (chamada.method) {
@@ -44,6 +51,17 @@ class Aparelho(private val tela: Activity) : MethodChannel.MethodCallHandler {
                 FOTOGRAFAR,
                 resposta,
             )
+            "guardar" -> {
+                texto = chamada.argument("texto")!!
+                abrir(
+                    Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType(chamada.argument<String>("tipo"))
+                        .putExtra(Intent.EXTRA_TITLE, chamada.argument<String>("nome")),
+                    GUARDAR,
+                    resposta,
+                )
+            }
             "mostrar" -> {
                 TelaDeFora.guardar(
                     tela,
@@ -53,6 +71,18 @@ class Aparelho(private val tela: Activity) : MethodChannel.MethodCallHandler {
                 )
                 resposta.success(null)
             }
+            "abrirLink" -> resposta.success(
+                abrirFora(Intent(Intent.ACTION_VIEW, Uri.parse(chamada.arguments as String))),
+            )
+            "podeAvisar" -> resposta.success(podeAvisar())
+            "pedirParaAvisar" -> pedirParaAvisar(resposta)
+            "abrirAjustesDeAvisos" -> resposta.success(abrirFora(ajustesDeAvisos()))
+            "lembrar" -> {
+                Lembretes.guardar(tela, chamada.arguments as String)
+                resposta.success(true)
+            }
+            "guardarChave" -> resposta.success(Cofre.guardar(tela, chamada.arguments as String?))
+            "lerChave" -> resposta.success(Cofre.ler(tela))
             "atalho" -> {
                 resposta.success(tela.intent?.getStringExtra(TelaDeFora.ATALHO))
                 // Só vale uma vez: girar a tela não pode repetir o atalho.
@@ -61,6 +91,41 @@ class Aparelho(private val tela: Activity) : MethodChannel.MethodCallHandler {
             else -> resposta.notImplemented()
         }
     }
+
+    private fun abrirFora(pedido: Intent): Boolean = try {
+        tela.startActivity(pedido)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    }
+
+    private fun podeAvisar() = NotificationManagerCompat.from(tela).areNotificationsEnabled()
+
+    // Do Android 13 em diante, mostrar aviso precisa da permissão da pessoa.
+    private fun pedirParaAvisar(resposta: MethodChannel.Result) {
+        if (podeAvisar() || Build.VERSION.SDK_INT < 33) return resposta.success(podeAvisar())
+        permissao?.success(false)
+        permissao = resposta
+        tela.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), AVISAR)
+    }
+
+    fun respondeu(codigo: Int): Boolean {
+        if (codigo != AVISAR) return false
+        permissao?.success(podeAvisar())
+        permissao = null
+        return true
+    }
+
+    private fun ajustesDeAvisos() =
+        if (Build.VERSION.SDK_INT >= 26) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, tela.packageName)
+        } else {
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", tela.packageName, null),
+            )
+        }
 
     private fun abrir(pedido: Intent, codigo: Int, resposta: MethodChannel.Result) {
         this.resposta?.success(null) // um pedido por vez
@@ -75,10 +140,17 @@ class Aparelho(private val tela: Activity) : MethodChannel.MethodCallHandler {
     }
 
     fun voltou(codigo: Int, resultado: Int, dados: Intent?): Boolean {
-        if (codigo != OUVIR && codigo != FOTOGRAFAR) return false
+        if (codigo != OUVIR && codigo != FOTOGRAFAR && codigo != GUARDAR) return false
         val esperando = resposta ?: return true
         resposta = null
-        if (resultado != Activity.RESULT_OK) {
+        if (codigo == GUARDAR) {
+            val onde = dados?.data
+            if (resultado != Activity.RESULT_OK || onde == null) {
+                esperando.success(false)
+            } else {
+                escrever(onde, esperando)
+            }
+        } else if (resultado != Activity.RESULT_OK) {
             foto().delete()
             esperando.success(null)
         } else if (codigo == OUVIR) {
@@ -89,6 +161,17 @@ class Aparelho(private val tela: Activity) : MethodChannel.MethodCallHandler {
             ler(esperando)
         }
         return true
+    }
+
+    private fun escrever(onde: Uri, esperando: MethodChannel.Result) {
+        try {
+            tela.contentResolver.openOutputStream(onde, "wt")!!.use { it.write(texto.toByteArray()) }
+            esperando.success(true)
+        } catch (erro: Exception) {
+            esperando.error("guardar", erro.message, null)
+        } finally {
+            texto = ""
+        }
     }
 
     // A leitura acontece no celular (ML Kit); a foto não vai para a internet.
@@ -122,5 +205,7 @@ class Aparelho(private val tela: Activity) : MethodChannel.MethodCallHandler {
     private companion object {
         const val OUVIR = 7101
         const val FOTOGRAFAR = 7102
+        const val GUARDAR = 7103
+        const val AVISAR = 7104
     }
 }

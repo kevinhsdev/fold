@@ -3,25 +3,33 @@
 // barra de baixo, as folhas que sobem e os avisos.
 // =====================================================================
 
+import 'dart:async';
 import 'dart:math';
 import 'dart:ui';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'abas.dart';
 import 'aparelho.dart';
 import 'assinaturas.dart';
 import 'avisos.dart';
 import 'carteira.dart';
 import 'componentes.dart';
 import 'conta.dart';
+import 'copia.dart';
 import 'descobertas.dart';
 import 'extrato.dart' show adivinharCategoria, adivinharTrabalho;
 import 'fala.dart';
 import 'esqueleto.dart';
+import 'folha_ajustes.dart';
 import 'folha_assinatura.dart';
 import 'folha_cartao.dart';
 import 'folha_chegadas.dart';
+import 'folha_compras.dart';
 import 'folha_conta.dart';
+import 'folha_contador.dart';
+import 'folha_copia.dart';
 import 'folha_descobertas.dart';
 import 'folha_falar.dart';
 import 'folha_fixa.dart';
@@ -29,8 +37,11 @@ import 'folha_importar.dart';
 import 'folha_lancamento.dart';
 import 'folha_limite.dart';
 import 'folha_meta.dart';
+import 'folha_privacidade.dart';
 import 'folha_simulador.dart';
 import 'folha_trabalho.dart';
+import 'lembretes.dart';
+import 'organizar.dart';
 import 'planejamento.dart';
 import 'plano.dart';
 import 'primeiro_acesso.dart';
@@ -45,11 +56,13 @@ import 'tutorial.dart';
 
 class Casca extends StatefulWidget {
   final String api;
+  final bool mandaEmail;
   final http.Client? cliente;
   final EscolherArquivo escolherArquivo;
   const Casca({
     super.key,
     required this.api,
+    this.mandaEmail = false,
     this.cliente,
     this.escolherArquivo = escolherExtrato,
   });
@@ -64,17 +77,29 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
   OverlayEntry? _tutorial;
   Carteira get _carteira => _demo ?? _minha;
   final _avisos = Avisos();
-  late final _conta = Conta(_minha, api: widget.api, cliente: widget.cliente);
+  final _lembretes = Lembretes();
+  late final _conta = Conta(
+    _minha,
+    api: widget.api,
+    cliente: widget.cliente,
+    mandaEmail: widget.mandaEmail,
+    aoSair: _avisos.esvaziar,
+  );
   // Voltou para o app: busca o que mudou nos outros aparelhos.
   // E, se virou o dia, lança o que é automático.
   late final _vida = AppLifecycleListener(
-    onResume: () {
-      if (!_conta.conectada) _minha.lancarAutomaticas(DateTime.now());
+    onResume: () async {
+      // Uma aba parada não ouve a outra: ao voltar, lê o que está guardado.
+      if (kIsWeb) await _lerDeNovo();
+      if (!mounted) return;
+      _minha.lancarAutomaticas(relogio());
       setState(() {});
-      _conta.sincronizar();
+      unawaited(_conta.sincronizar());
       _avisos.buscar().then((_) => _lancarChegadas());
       _mostrarFora();
       _abrirAtalho();
+      await _lembretes.conferir();
+      _remarcar();
     },
   );
   // A mesma animação move a folha e recua o app atrás dela, então os dois
@@ -82,7 +107,7 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
   late final _folha = BottomSheet.createAnimationController(this)
     ..duration = const Duration(milliseconds: 420)
     ..reverseDuration = const Duration(milliseconds: 280);
-  DateTime _mes = mesDe(DateTime.now());
+  DateTime _mes = mesDe(relogio());
   int _aba = 0;
   String? _cartao; // o da frente da pilha
   DateTime? _mesDaFatura;
@@ -99,11 +124,55 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
       _lancarChegadas();
       _abrirAtalho();
     });
-    _minha.addListener(_mostrarFora);
+    _lembretes
+      ..addListener(_remarcar)
+      ..carregar();
+    _minha
+      ..addListener(_mostrarFora)
+      ..addListener(_remarcar)
+      ..aoPoderDesfazer = _oferecerDesfazer;
+    ouvirOutrasAbas(() {
+      // A outra aba grava várias chaves de uma vez: espera a última.
+      _outraAba?.cancel();
+      _outraAba = Timer(const Duration(milliseconds: 200), _lerDeNovo);
+    });
   }
+
+  // Pagou, apagou, mudou o dia: os lembretes do celular acompanham. Espera um
+  // instante, para não refazer tudo a cada letra digitada.
+  Timer? _aRemarcar;
+  void _remarcar() {
+    if (!_lembretes.disponivel || !_minha.pronta) return;
+    _aRemarcar?.cancel();
+    _aRemarcar = Timer(
+      const Duration(milliseconds: 500),
+      () => _lembretes.agendar(() => _minha.semExemplos(relogio())),
+    );
+  }
+
+  Timer? _outraAba;
+  Future<void> _lerDeNovo() async {
+    if (!mounted || !_minha.pronta) return;
+    await _minha.recarregar();
+    if (mounted) await _conta.recarregar();
+  }
+
+  void _oferecerDesfazer(String texto, VoidCallback desfazer) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(_aviso(texto, 'Desfazer', desfazer));
+  }
+
+  void _abrirCopia([Copia? copia]) => _subir<void>(
+    FolhaCopia(_minha, _avisos, escolher: widget.escolherArquivo, copia: copia),
+  );
 
   @override
   void dispose() {
+    _outraAba?.cancel();
+    _aRemarcar?.cancel();
+    _lembretes.dispose();
     _folha.dispose();
     _vida.dispose();
     _conta.dispose();
@@ -120,9 +189,9 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
     if (_demo != null) return;
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
     setState(() {
-      _demo = Carteira.demonstracao(DateTime.now());
+      _demo = Carteira.demonstracao(relogio());
       _recemCriado = null;
-      _mes = mesDe(DateTime.now());
+      _mes = mesDe(relogio());
     });
     final passos = passosDoFold(lancou: () => _recemCriado != null);
     // Fica acima das folhas, para também explicar dentro delas.
@@ -131,6 +200,7 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
         builder: (_) => Tutorial(
           passos,
           aoMudarAba: (i) => setState(() => _aba = i),
+          aoFecharFolha: () => Navigator.of(context).pop(),
           aoTerminar: _fecharTutorial,
         ),
       ),
@@ -147,10 +217,37 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
       _demo = null;
       _aba = 0;
       _recemCriado = null;
-      _mes = mesDe(DateTime.now());
+      _mes = mesDe(relogio());
     });
     _minha.reassumir();
     _lancarChegadas();
+  }
+
+  Future<void> _abrirAjustes() async {
+    switch (await _subir<Ajuste>(FolhaAjustes(_minha, _conta, _lembretes))) {
+      case Ajuste.conta:
+        await _subir<void>(FolhaConta(_conta, aoVerCopia: _abrirCopia));
+      case Ajuste.importar:
+        await _importar();
+      case Ajuste.copia:
+        _abrirCopia();
+      case Ajuste.contador:
+        await _subir<void>(FolhaContador(_minha));
+      case Ajuste.privacidade:
+        await _subir<void>(const FolhaPrivacidade());
+      case Ajuste.ajuda:
+        _minha.prepararDicas(); // rever é rever tudo
+        _mostrarTutorial();
+      case null:
+    }
+  }
+
+  // As compras de uma categoria no mês; sem categoria, a busca.
+  Future<void> _verCompras([String? categoria]) async {
+    final t = await _subir<Transacao>(
+      FolhaCompras(_carteira, categoria: categoria, mes: _mes),
+    );
+    if (t != null) await _abrirFolha(t);
   }
 
   Future<T?> _subir<T>(Widget folha) async {
@@ -183,15 +280,35 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
   // O widget do Z Flip repete o número grande do Início.
   void _mostrarFora() {
     if (!Aparelho.disponivel || !_minha.pronta) return;
-    final hoje = DateTime.now();
-    final livre = _minha.simulador(hoje).livre;
+    final hoje = relogio();
+    final simulador = _minha.simulador(hoje);
+    final livre = simulador.livre;
+    final naoSei = !simulador.sabe && livre.total > 0;
+    final atrasada = _atrasada(hoje);
     Aparelho.mostrar(
-      valor: formatarDinheiro(max(0, livre.hoje)),
-      detalhe: livre.hoje > 0
-          ? 'Já gastou ${formatarDinheiro(livre.gastoHoje)} hoje'
-          : 'Hoje, melhor não gastar',
+      valor: naoSei ? 'Não sei' : formatarDinheiro(max(0, livre.hoje)),
+      detalhe:
+          atrasada ??
+          (naoSei
+              ? 'Abra o Fold e diga quanto gasta por mês'
+              : livre.hoje > 0
+              ? 'Já gastou ${formatarDinheiro(livre.gastoHoje)} hoje'
+              : 'Hoje, melhor não gastar'),
       dia: hoje,
     );
+  }
+
+  String? _atrasada(DateTime hoje) {
+    final contas = _minha
+        .tudo(hoje)
+        .aPagar()
+        .where((c) => c.atrasado(hoje))
+        .toList();
+    return switch (contas.length) {
+      0 => null,
+      1 => 'Atrasou: ${contas.single.titulo}',
+      final n => '$n contas atrasadas',
+    };
   }
 
   // Tocou num botão do widget.
@@ -222,21 +339,97 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
       case Guardar(:final transacoes):
         HapticFeedback.mediumImpact();
         final primeira = transacoes.first;
-        final mes = mesDe(primeira.data);
+        final mes = _carteira.mesQuePesaria(transacoes);
         final antes = _situacao(primeira.categoria, mes);
         setState(() {
-          _mes = mes; // mostra o mês em que ele caiu
+          _mostrarMes(mes);
           _recemCriado = editar == null ? primeira.id : null;
         });
-        _carteira.guardarTodos(transacoes);
-        if (!primeira.ehEntrada && !primeira.trabalho) {
-          _avisarLimite(primeira.categoria, mes, antes);
+        final volta = _carteira.desfazivel(
+          () => _carteira.guardarTodos(transacoes),
+        );
+        final avisou =
+            !primeira.ehEntrada &&
+            !primeira.trabalho &&
+            _avisarLimite(primeira.categoria, mes, antes);
+        // Um aviso de cada vez: o do limite também prova que salvou.
+        if (!avisou) {
+          _oferecerDesfazer(
+            _salvou(transacoes, mes, mudou: editar != null),
+            volta,
+          );
         }
+      case Agendar(:final contas):
+        _agendar(
+          contas,
+          tirar: () {
+            if (editar != null) _carteira.apagarTodos([editar]);
+          },
+        );
       case Apagar():
         _apagar(editar!);
       case NaoReconhecer():
         await _abrirGolpe(editar!);
     }
+  }
+
+  // Ainda vai acontecer: fica em Contas até ela marcar. [tirar] é o que esta
+  // conta substitui.
+  void _agendar(List<Fixa> contas, {VoidCallback? tirar}) {
+    HapticFeedback.mediumImpact();
+    final volta = _carteira.desfazivel(() {
+      tirar?.call();
+      _carteira.guardarFixas(contas);
+    });
+    final f = contas.first;
+    final dia = f.vencimento(f.inicio);
+    _oferecerDesfazer(
+      '${f.descricao}: ${f.ehEntrada ? 'a receber' : 'a pagar'} em ${dia.day} de ${nomeDoMes(dia)}\nEstá em Contas',
+      volta,
+    );
+  }
+
+  // Marcada para uma vez só: muda como um lançamento comum, data inclusive.
+  Future<void> _abrirAgendada(Fixa f) async {
+    final resultado = await _subir<ResultadoDaFolha>(
+      FolhaLancamento(_carteira, editar: f.em(f.inicio), agendado: true),
+    );
+    if (!mounted) return;
+    void tirar() => _carteira.tirarFixa(f);
+    switch (resultado) {
+      case Agendar(:final contas):
+        _agendar(contas, tirar: tirar);
+      case Guardar(:final transacoes):
+        HapticFeedback.mediumImpact();
+        final volta = _carteira.desfazivel(() {
+          tirar();
+          _carteira.guardarTodos(transacoes);
+        });
+        _oferecerDesfazer(
+          _salvou(transacoes, _carteira.mesQuePesaria(transacoes)),
+          volta,
+        );
+      case Apagar():
+        _carteira.apagarFixa(f);
+      case NaoReconhecer() || null:
+    }
+  }
+
+  // Compra no cartão que ainda vai vencer não leva a tela para um mês que nem
+  // começou: ela aparece nos últimos lançamentos.
+  void _mostrarMes(DateTime mes) {
+    final atual = mesDe(relogio());
+    _mes = mes.isAfter(atual) ? atual : mes;
+  }
+
+  String _salvou(List<Transacao> novas, DateTime mes, {bool mudou = false}) {
+    final t = novas.first;
+    final total = novas.fold(0, (s, x) => s + x.centavos);
+    return [
+      '${mudou ? 'Mudou: ' : ''}${t.descricao}: ${t.ehEntrada ? '+ ' : ''}${formatarDinheiro(total)}',
+      if (_carteira.cartoes.any((c) => c.codigo == t.cartao))
+        'Entra na fatura de ${nomeDoMes(mes)}',
+    ].join('\n');
   }
 
   // "E se eu comprar?". Decidiu comprar: o lançamento já vem preenchido.
@@ -247,7 +440,7 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
     if (compra != null) await _abrirFolha(null, compra);
   }
 
-  // "Gastei 30 na padaria" e pronto: salva direto, com Desfazer.
+  // "Gastei 30 na padaria", de onde saiu, e pronto: salva com Desfazer.
   Future<void> _falar() async {
     switch (await _subir<Pedido>(FolhaFalar(_carteira))) {
       case Lancar(:final frase, :final cartao):
@@ -262,7 +455,7 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
           ehEntrada: frase.ehEntrada,
           categoria: categoria,
           data: frase.data,
-          cartao: frase.ehEntrada ? null : cartao,
+          cartao: cartao,
           trabalho:
               adivinharTrabalho(
                 frase.descricao,
@@ -275,20 +468,35 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
         final todas = frase.vezes == 1 || frase.centavos < frase.vezes
             ? [t]
             : parcelar(t, frase.vezes);
+        if (podeAgendar(t, relogio())) {
+          _agendar(agendar(t, todas.length));
+          return;
+        }
         HapticFeedback.mediumImpact();
+        final mes = _carteira.mesQuePesaria(todas);
+        final antes = _situacao(categoria, mes);
         setState(() {
-          _mes = mesDe(t.data);
+          _mostrarMes(mes);
           _recemCriado = todas.first.id;
         });
         _carteira.guardarTodos(todas);
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          _aviso(
-            '${t.descricao}: ${t.ehEntrada ? '+ ' : ''}${formatarDinheiro(t.centavos)}',
-            'Desfazer',
-            () => _carteira.apagarTodos(todas),
-          ),
-        );
+        final fim = await ScaffoldMessenger.of(context)
+            .showSnackBar(
+              _aviso(
+                _salvou(todas, mes),
+                'Desfazer',
+                () => _carteira.apagarTodos(todas),
+              ),
+            )
+            .closed;
+        // Os dois avisos não cabem juntos: o do limite vem depois.
+        if (mounted &&
+            fim == SnackBarClosedReason.timeout &&
+            !t.ehEntrada &&
+            !t.trabalho) {
+          _avisarLimite(categoria, mes, antes);
+        }
       case Comprar(:final centavos, :final vezes):
         await _simular(centavos, vezes);
       case Responder() || null:
@@ -321,14 +529,15 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
   Situacao _situacao(String categoria, DateTime mes) {
     final limite = _carteira.limites[categoria];
     if (limite == null) return Situacao.tranquilo;
-    final gasto = gastoDaCategoria(_carteira.listaDaPessoa, mes, categoria);
+    final panorama = _carteira.simulador(relogio()).panorama;
+    final gasto = panorama.gastoDe(categoria, mes);
     return situacaoDoLimite(gasto, limite);
   }
 
   // Só avisa quando ESTE gasto piorou a situação, para não virar bronca.
-  void _avisarLimite(String categoria, DateTime mes, Situacao antes) {
+  bool _avisarLimite(String categoria, DateTime mes, Situacao antes) {
     final agora = _situacao(categoria, mes);
-    if (agora.index <= antes.index) return;
+    if (agora.index <= antes.index) return false;
     ScaffoldMessenger.of(context).showSnackBar(
       _aviso(
         agora == Situacao.estourado
@@ -336,9 +545,13 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
             : '$categoria está perto do limite',
         // No computador a análise já está ao lado.
         MediaQuery.sizeOf(context).width >= 960 ? 'Ok' : 'Ver',
-        () => setState(() => _aba = 3),
+        () => setState(() {
+          _aba = 3;
+          _mes = mes;
+        }),
       ),
     );
+    return true;
   }
 
   Future<void> _abrirLimite([String? categoria]) async {
@@ -347,6 +560,7 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
         limites: _carteira.limites,
         categorias: _carteira.categorias(entrada: false),
         categoria: categoria,
+        costume: _carteira.simulador(relogio()).panorama.costume,
       ),
     );
     if (limite == null) return;
@@ -371,7 +585,7 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
     _carteira.guardarTodos([
       Transacao.deMapa({
         ...c.fixa!.em(c.mes).paraMapa(),
-        'data': DateTime.now().toIso8601String(),
+        'data': relogio().toIso8601String(),
       }),
     ]);
   }
@@ -391,16 +605,21 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
         HapticFeedback.mediumImpact();
         _carteira.guardarTodos(transacoes);
       case Apagar():
-        _carteira.pularFixa(c.fixa!, c.mes);
-      case NaoReconhecer() || null:
+        c.fixa!.umaVez
+            ? _carteira.apagarFixa(c.fixa!)
+            : _carteira.pularFixa(c.fixa!, c.mes);
+      case Agendar() || NaoReconhecer() || null:
     }
   }
 
-  Future<void> _abrirFixa([Fixa? f]) => _subir<void>(
-    f != null && f.ehRetirada
-        ? FolhaRetirada(_carteira, fixa: f)
-        : FolhaFixa(_carteira, editar: f),
-  );
+  Future<void> _abrirFixa([Fixa? f]) =>
+      f != null && f.umaVez && f.cartao == null && !f.ehRetirada
+      ? _abrirAgendada(f)
+      : _subir<void>(
+          f != null && f.ehRetirada
+              ? FolhaRetirada(_carteira, fixa: f)
+              : FolhaFixa(_carteira, editar: f),
+        );
 
   void _abrirCartao(CartaoDeCredito cartao, DateTime mes) => setState(() {
     _aba = 1;
@@ -436,7 +655,7 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
     if (!mounted || _demo != null || !_avisos.sozinho) return;
     final certas = conferirChegadas(
       _avisos.chegadas,
-      _carteira.tudo(DateTime.now()),
+      _carteira.tudo(relogio()),
     ).where((c) => c.certa).toList();
     if (certas.isEmpty) return;
     _lancarAvisos(
@@ -450,7 +669,9 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
     final tirados = _avisos.chegadas
         .where((c) => codigos.contains(c.linha.codigo))
         .toList();
-    _carteira.guardarTodos(novos);
+    // Volta ao estado de antes: uma conta fixa que ganhou baixa continua
+    // valendo neste mês.
+    final volta = _carteira.desfazivel(() => _carteira.guardarTodos(novos));
     _avisos.tirar(codigos);
     ScaffoldMessenger.of(context)
       ..removeCurrentSnackBar()
@@ -461,7 +682,7 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
               : '${tirados.length} lançamentos do banco',
           'Desfazer',
           () {
-            _carteira.apagarTodos(novos);
+            volta();
             _avisos.devolver(tirados);
           },
         ),
@@ -494,28 +715,71 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
         _carteira,
         escolher: widget.escolherArquivo,
         aoUsarAvisos: _avisos.disponivel ? _abrirChegadas : null,
+        aoVerCopia: _demo == null ? _abrirCopia : null,
       ),
     );
     if (pronta == null || !mounted) return;
     HapticFeedback.mediumImpact();
-    if (pronta is Plano) {
-      final desfazer = _carteira.aplicarPlano(pronta, DateTime.now());
-      setState(() => _mes = mesDe(DateTime.now()));
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(_aviso('Planilha no Fold', 'Desfazer', desfazer));
-      return;
+    final terminar = _carteira.observar();
+    _carteira.manterSaldo(
+      relogio(),
+      () => pronta is Plano
+          ? _carteira.aplicarPlano(pronta, relogio())
+          : _trazer(pronta as Importacao),
+    );
+    if (pronta is Plano) setState(() => _mes = mesDe(relogio()));
+    await _confirmarSaldo();
+    if (!mounted) return;
+    final (n, contas) = pronta is Importacao
+        ? (pronta.transacoes.length, pronta.contas.length)
+        : (0, 0);
+    ScaffoldMessenger.of(context).showSnackBar(
+      _aviso(
+        pronta is Plano
+            ? 'Planilha no Fold'
+            : [
+                if (n > 0 || contas == 0)
+                  n == 1
+                      ? '1 lançamento importado'
+                      : '$n lançamentos importados',
+                if (contas > 0) '$contas em Contas',
+              ].join(' · '),
+        'Desfazer',
+        terminar(),
+      ),
+    );
+  }
+
+  // Ela já tinha dito quanto tem. O que veio agora é passado, então o saldo
+  // ficou igual; mas quem sabe se ainda é esse é ela.
+  Future<void> _confirmarSaldo() async {
+    final emDuvida = _carteira.saldosEmDuvida(relogio());
+    for (final lado in _carteira.saldosInformados) {
+      if (emDuvida.containsKey(lado)) continue; // o Início já pergunta
+      if (!mounted) return;
+      await _subir<void>(
+        FolhaSaldo(
+          _carteira,
+          lado: lado,
+          continua: _carteira.panorama(relogio(), lado).saldoHoje,
+        ),
+      );
     }
-    final (:transacoes, :cartao) = pronta as Importacao;
+  }
+
+  void _trazer(Importacao importacao) {
+    final (:transacoes, :contas, :cartao) = importacao;
+    if (contas.isNotEmpty) _carteira.guardarFixas(contas);
+    if (transacoes.isEmpty) return;
     _carteira.guardarTodos(transacoes);
     final ultimo = mesDe(
       transacoes.map((t) => t.data).reduce((a, b) => a.isAfter(b) ? a : b),
     );
-    final atual = mesDe(DateTime.now()); // planilha costuma ir até o futuro
+    final atual = mesDe(relogio()); // planilha costuma ir até o futuro
     setState(() => _mes = ultimo.isAfter(atual) ? atual : ultimo);
 
     // Fatura antiga que veio no arquivo já foi paga: não é conta atrasada.
-    final hoje = soDia(DateTime.now());
+    final hoje = soDia(relogio());
     final antes = _carteira.cartoes
         .where((c) => c.codigo == cartao)
         .firstOrNull;
@@ -527,18 +791,6 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
       };
       _carteira.guardarCartao(antes.comPagas({...antes.pagas, ...vencidas}));
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      _aviso(
-        transacoes.length == 1
-            ? '1 lançamento importado'
-            : '${transacoes.length} lançamentos importados',
-        'Desfazer',
-        () {
-          _carteira.apagarTodos(transacoes);
-          if (antes != null) _carteira.guardarCartao(antes);
-        },
-      ),
-    );
   }
 
   // Apagar uma parcela apaga a compra inteira: ela foi lançada de uma vez.
@@ -550,6 +802,14 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
     final alvos = compra == null
         ? [t]
         : _carteira.todas.where((x) => x.parcela?.compra == compra).toList();
+    // Aqui ele vale por dois ou mais: o desfazer precisa trazer todos.
+    if (t.descricao == nomeDoAcerto &&
+        _carteira.saldosEmDuvida(relogio()).isNotEmpty) {
+      return _carteira.comDesfazer(
+        '"${t.descricao}" apagado',
+        () => _carteira.apagarTodos(alvos),
+      );
+    }
     final primeiro = _apagados.isEmpty;
     _carteira.apagarTodos(alvos);
     _apagados = [..._apagados, ...alvos];
@@ -575,7 +835,7 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
   }
 
   void _verExemplos() {
-    _carteira.adicionarExemplos(DateTime.now());
+    _carteira.adicionarExemplos(relogio());
   }
 
   SnackBar _aviso(String texto, String acao, VoidCallback aoTocar) {
@@ -587,17 +847,18 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
       duration: const Duration(seconds: 5),
       // No computador o aviso fica no centro, e não de ponta a ponta.
       margin: EdgeInsets.fromLTRB(lado, 0, lado, 96),
-      padding: const EdgeInsets.fromLTRB(20, 4, 8, 4),
+      padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
       elevation: 0,
       backgroundColor: cores.tinta,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       content: Text(
         texto,
-        maxLines: 1,
+        maxLines: 3,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           fontFamily: 'Manrope',
           fontSize: 14,
+          height: 1.35,
           fontWeight: FontWeight.w600,
           color: cores.fundo,
         ),
@@ -628,21 +889,27 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
             _carteira.todas.isEmpty &&
             _carteira.cartoes.isEmpty;
         if (!_carteira.pronta || vindo) return const EsqueletoDoInicio();
-        final hoje = DateTime.now();
+        final hoje = relogio();
         if (deFora) {
           return ResumoDeFora(
-            _carteira.simulador(hoje).livre,
+            _carteira.simulador(hoje),
+            atrasada: _atrasada(hoje),
             aoFalar: _falar,
             aoLancar: _abrirFolha,
             aoSimular: _simular,
           );
         }
+        final ultimo = _carteira.panorama(hoje).ultimoMes;
+        final adiante =
+            (ultimo.year - hoje.year) * 12 + ultimo.month - hoje.month;
         final inicio = TelaInicio(
           carteira: _carteira,
           conta: _conta,
           avisos: _avisos,
           aoVerChegadas: _abrirChegadas,
-          aoAbrirConta: () => _subir<void>(FolhaConta(_conta)),
+          aoAjustes: _abrirAjustes,
+          aoBuscar: _verCompras,
+          aoVerCopia: _abrirCopia,
           mes: _mes,
           hoje: hoje,
           recemCriado: _recemCriado,
@@ -650,14 +917,13 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
           aoEditar: _abrirFolha,
           aoApagar: _apagar,
           aoVerExemplos: _verExemplos,
-          aoVerTutorial: _mostrarTutorial,
           aoImportar: _importar,
           aoSimular: _simular,
           aoExplicar: () => _subir<void>(FolhaLivre(_carteira)),
-          aoInformarSaldo: () => _subir<void>(
+          aoInformarSaldo: ([lado]) => _subir<void>(
             FolhaSaldo(
               _carteira,
-              lado: _carteira.lado == Lado.trabalho
+              lado: (lado ?? _carteira.lado) == Lado.trabalho
                   ? Lado.trabalho
                   : Lado.pessoal,
             ),
@@ -678,7 +944,7 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
             _aba = 2;
             _mes = mesDe(hoje);
           }),
-          adiante: larga ? 12 : 0,
+          adiante: larga ? max(12, adiante) : adiante,
         );
         final cartoes = TelaCartoes(
           carteira: _carteira,
@@ -711,10 +977,9 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
           aoAbrirDivida: (nome) =>
               _subir<void>(FolhaDivida(_carteira, nome: nome, ate: _mes)),
           aoAbrirAssinatura: _abrirAssinatura,
-          aoImportar: _importar,
         );
         final metas = TelaMetas(
-          metas: _carteira.metas,
+          carteira: _carteira,
           hoje: hoje,
           comTitulo: !larga,
           aoCriar: () => _subir<void>(FolhaMeta(_carteira)),
@@ -726,6 +991,8 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
           hoje: hoje,
           aoMudarMes: (m) => setState(() => _mes = m),
           aoAbrirLimite: _abrirLimite,
+          aoVerCompras: _verCompras,
+          adiante: adiante,
           comSeletor: !larga, // lado a lado, o do Início já basta
         );
         // No computador o Início fica sempre à vista e as outras se revezam.
@@ -837,9 +1104,12 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
             ),
           if (!deFora)
             Align(
-              alignment: Alignment.bottomCenter,
+              alignment: larga ? Alignment.bottomRight : Alignment.bottomCenter,
               child: SafeArea(
-                minimum: const EdgeInsets.only(bottom: 16),
+                minimum: EdgeInsets.only(
+                  bottom: larga ? 24 : 16,
+                  right: larga ? 24 : 0,
+                ),
                 child: _Barra(
                   aba: larga ? null : _aba,
                   aoMudar: (i) => setState(() => _aba = i),
@@ -852,14 +1122,17 @@ class _CascaState extends State<Casca> with SingleTickerProviderStateMixin {
               child: ListenableBuilder(
                 listenable: _minha,
                 builder: (context, _) => _minha.novata
-                    ? PrimeiroAcesso(
-                        carteira: _minha,
-                        conta: _conta,
-                        aoImportar: _importar,
-                        aoTerminar: (comTutorial) {
-                          _minha.apresentar();
-                          if (comTutorial) _mostrarTutorial();
-                        },
+                    // O app atrás não existe ainda para o leitor de tela.
+                    ? BlockSemantics(
+                        child: PrimeiroAcesso(
+                          carteira: _minha,
+                          conta: _conta,
+                          aoImportar: _importar,
+                          aoTerminar: (comTutorial) {
+                            _minha.apresentar();
+                            if (comTutorial) _mostrarTutorial();
+                          },
+                        ),
                       )
                     : const SizedBox.shrink(),
               ),

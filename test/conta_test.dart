@@ -90,6 +90,7 @@ Transacao gasto(String nome, {bool exemplo = false}) => Transacao(
 );
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Servidor servidor;
   setUp(() {
     SharedPreferences.setMockInitialValues({});

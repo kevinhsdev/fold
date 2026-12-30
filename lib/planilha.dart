@@ -70,7 +70,8 @@ Extrato? _lerAba(String nome, Tabela tabela, DateTime hoje) {
     r'saidas?|gastos?|despesas?',
   ).hasMatch(simplificar(nome));
 
-  var brutas = _lista(tabela);
+  final naoLidas = <String>[];
+  var brutas = _lista(tabela, naoLidas);
   final porMes = brutas.isEmpty;
   brutas = porMes ? linhasPorMes(tabela, hoje) : brutas;
   brutas = [
@@ -81,36 +82,70 @@ Extrato? _lerAba(String nome, Tabela tabela, DateTime hoje) {
   // Se a planilha diz o que é entrada e o que é gasto, é isso que vale. Só sem
   // essa pista o sinal decide: um único número negativo perdido na tabela já
   // fez cartões e contas virarem "entrada".
-  final temSinal =
-      brutas.any((b) => b.valor < 0) && !brutas.any((b) => b.tipo.isNotEmpty);
+  final temTipo = brutas.any((b) => b.tipo.isNotEmpty);
+  final temSinal = !temTipo && brutas.any((b) => b.valor < 0);
+  final tinhaSinal = !temTipo && brutas.any((b) => (b.antes ?? 0) < 0);
+  int comLado(Linha b, int valor, bool temSinal) {
+    final entrou = temSinal
+        ? valor > 0
+        : b.tipo.isNotEmpty
+        ? ehEntrada(b)
+        : abaDeEntradas && !misturada ||
+              _entrada.hasMatch(simplificar(b.descricao));
+    return entrou ? valor.abs() : -valor.abs();
+  }
+
   return montarExtrato(
-    brutas.map((b) {
-      final entrou = temSinal
-          ? b.valor > 0
-          : b.tipo.isNotEmpty
-          ? ehEntrada(b)
-          : abaDeEntradas && !misturada ||
-                _entrada.hasMatch(simplificar(b.descricao));
-      return (
+    brutas.map(
+      (b) => (
         data: b.data,
-        valor: entrou ? b.valor.abs() : -b.valor.abs(),
+        valor: comLado(b, b.valor, temSinal),
         descricao: b.descricao,
         categoria: b.categoria,
         id: '',
-      );
-    }),
+        noCodigo: b.antes == null ? null : comLado(b, b.antes!, tinhaSinal),
+        pendente:
+            b.pendente ??
+            (_porVir.hasMatch('${simplificar(nome)} ${simplificar(b.tipo)}')
+                ? true
+                : null),
+      ),
+    ),
     ehCartao: false,
     conta: conta,
+    naoLidas: naoLidas,
+    planilha: true,
   );
 }
 
 typedef Linha = ({
   DateTime data,
   int valor,
+  int? antes, // o que a versão 3.2 lia aqui
   String descricao,
   String categoria,
   String tipo,
+  bool? pendente, // o que diz a coluna "Situação" ou "Pago"
 });
+
+// "Contas a pagar" no nome da aba ou no tipo: ainda não aconteceu.
+final _porVir = RegExp(
+  r'\b(a pagar|a receber|a vencer|pendentes?|em aberto)\b',
+);
+bool? _lerSituacao(String texto) {
+  final t = simplificar(texto);
+  if (RegExp(
+    r'^(nao|n|falta\w*|aberto|atrasad[oa]|vencid[oa]|agendad[oa])$|^vence\b',
+  ).hasMatch(t)) {
+    return true;
+  }
+  if (_porVir.hasMatch(t)) return true;
+  return RegExp(
+        r'^(sim|s|x|ok|pag[oa]s?|quitad[oa]|recebid[oa]|feito|✓|✔|✅)\b|^[✓✔✅]',
+      ).hasMatch(t)
+      ? false
+      : null;
+}
 
 bool ehTotal(String nome) => _soma.hasMatch(simplificar(nome));
 bool ehEntrada(Linha l) => _ehEntrada(l.tipo);
@@ -125,7 +160,7 @@ String _celula(List<String> linha, int coluna) =>
 
 // ------------------------- DATA | NOME | VALOR ------------------------
 
-List<Linha> _lista(Tabela tabela) {
+List<Linha> _lista(Tabela tabela, List<String> naoLidas) {
   int coluna(List<String> linha, String nomes) =>
       linha.indexWhere((c) => RegExp('^($nomes)\\b').hasMatch(simplificar(c)));
   const datas = 'data|date|dia|vencimento|quando';
@@ -137,6 +172,10 @@ List<Linha> _lista(Tabela tabela) {
   final nomes = tabela[topo];
   final cData = coluna(nomes, datas), cValor = coluna(nomes, valores);
   final cTipo = coluna(nomes, 'tipo|entrada/saida|natureza');
+  final cSituacao = coluna(
+    nomes,
+    r'situacao|status|pag[oa]|quitad[oa]|recebid[oa]',
+  );
   final cCategoria = coluna(nomes, 'categoria|grupo|classificacao');
   var cNome = coluna(
     nomes,
@@ -144,6 +183,10 @@ List<Linha> _lista(Tabela tabela) {
     'estabelecimento|lancamento|o que|referente|titulo|detalhe',
   );
   if (cNome < 0) cNome = cCategoria;
+  naoLidas.addAll([
+    for (final l in tabela.skip(topo + 1))
+      if (faltouLer(_celula(l, cData), _celula(l, cValor))) resumirLinha(l),
+  ]);
   return [
     for (final l in tabela.skip(topo + 1))
       if (lerData(_celula(l, cData)) case final data?)
@@ -151,14 +194,19 @@ List<Linha> _lista(Tabela tabela) {
           (
             data: data,
             valor: valor,
+            antes: lerComoAntes(_celula(l, cValor)),
             descricao: _celula(l, cNome),
             categoria: _celula(l, cCategoria),
             tipo: _celula(l, cTipo),
+            pendente: _lerSituacao(_celula(l, cSituacao)),
           ),
   ];
 }
 
 // ------------------------- UM MÊS POR COLUNA --------------------------
+
+// Não é uma lista com data: cada coluna é um mês.
+bool ehPorMes(Tabela tabela) => _lista(tabela, []).isEmpty;
 
 const _meses = 'jan fev mar abr mai jun jul ago set out nov dez';
 
@@ -216,7 +264,8 @@ List<Linha> linhasPorMes(Tabela tabela, DateTime hoje) {
     if (nome.isEmpty) continue;
     final valores = {
       for (final MapEntry(key: i, value: mes) in colunas.entries)
-        mes: ?lerValor(_celula(l, i)),
+        if (lerValor(_celula(l, i)) case final valor?)
+          mes: (valor: valor, antes: lerComoAntes(_celula(l, i))),
     };
     if (valores.isEmpty) {
       // Título é a linha que só tem o nome. Com dia ou total, é um item que
@@ -227,18 +276,20 @@ List<Linha> linhasPorMes(Tabela tabela, DateTime hoje) {
     final dia = int.tryParse(_celula(l, cDia)) ?? 1;
     // Porcentagem não é dinheiro.
     if (nome.contains('%')) continue;
-    for (final MapEntry(key: mes, value: valor) in valores.entries) {
+    for (final MapEntry(key: mes, value: (:valor, :antes)) in valores.entries) {
       linhas.add((
         data: dia < 1 || dia > 31
             ? mes
             : diaNoMes(mes, dia).add(const Duration(hours: 12)),
         valor: valor,
+        antes: antes,
         descricao: nome,
         categoria: '',
         // O título manda; "Salário" só decide sozinho se ele não disser.
         tipo: _saida.hasMatch(simplificar(tipo)) || !_ehEntrada(nome)
             ? tipo
             : nome,
+        pendente: null,
       ));
     }
   }
@@ -307,7 +358,16 @@ Map<String, Tabela> _lerXlsx(List<int> bytes) {
                 }
                 final n = double.tryParse(v);
                 final estilo = int.tryParse(c.getAttribute('s') ?? '') ?? 0;
-                if (n == null || !datas.contains(estilo)) return v;
+                if (n == null) return v;
+                // Número de verdade, e não texto: 33.333 são 33 reais, e não
+                // 33 mil. Com duas casas, ninguém confunde.
+                if (!datas.contains(estilo)) {
+                  // Primeiro nos centavos, como a conta é feita: 33.335 são
+                  // 33,34, e toStringAsFixed diria 33,33.
+                  return n % 1 == 0
+                      ? v
+                      : ((n * 100).round() / 100).toStringAsFixed(2);
+                }
                 // O Excel conta os dias desde 30/12/1899 (ou 1/1/1904, no Mac).
                 return diaIso(
                   (comeco1904 ? DateTime.utc(1904) : DateTime.utc(1899, 12, 30))

@@ -32,7 +32,7 @@ Muita gente (principalmente estudante) não sabe para onde vai o dinheiro do mê
 | RF07 | Ver os gastos por categoria e os últimos seis meses | `lib/tela_analise.dart` |
 | RF08 | Experimentar com dados de exemplo e limpar depois | `adicionarExemplos` em `lib/carteira.dart` |
 | RF09 | Parcelar uma compra, com um lançamento por mês | `parcelar` em `lib/transacao.dart` |
-| RF10 | Definir um limite por categoria e ser avisado | `lib/folha_limite.dart` + `_CartaoLimites` em `tela_analise.dart` |
+| RF10 | Definir um limite por categoria e ver, no app, quando chega perto | `lib/folha_limite.dart` + `_CartaoLimites` em `tela_analise.dart` |
 | RF11 | Conta opcional, com os dados em todos os aparelhos | `lib/conta.dart` e `lib/folha_conta.dart` |
 | RF12 | Contas fixas: o que vence, o que atrasou e dar baixa com um toque | `lib/tela_contas.dart` + `Fixa` em `lib/planejamento.dart` |
 | RF13 | Cartões: cada compra cai na fatura certa e só sai do saldo quando ela é paga | `lib/folha_cartao.dart` + `CartaoDeCredito` em `planejamento.dart` |
@@ -42,18 +42,18 @@ Muita gente (principalmente estudante) não sabe para onde vai o dinheiro do mê
 | RF17 | Importar o extrato do banco (OFX ou CSV) sem duplicar | `lib/extrato.dart` + `lib/folha_importar.dart` |
 | RF18 | Lançar escrevendo: "mercado 32,50 ontem" | `lerFrase` em `extrato.dart` |
 | RF19 | Criar as próprias categorias | `lib/folha_categoria.dart` |
-| RF20 | Recuperar a senha, sair dos outros aparelhos e apagar a conta | `folha_conta.dart` |
+| RF20 | Sair dos outros aparelhos e apagar a conta. Trocar a senha por e-mail só aparece quando o servidor manda e-mail (`FOLD_EMAIL`) | `folha_conta.dart` |
 | RF21 | Gastos pela notificação do banco, no Android (ainda não testado num celular) | `lib/avisos.dart` + `LeitorDeAvisos.kt` |
-| RF22 | Caça-assinaturas: acha o que é cobrado todo mês e avisa quando sobe | `lib/assinaturas.dart` |
+| RF22 | Caça-assinaturas: acha o que é cobrado todo mês e mostra quando sobe | `lib/assinaturas.dart` |
 | RF23 | Livre para gastar hoje, com a conta explicada | `lib/simulador.dart` + `lib/tela_inicio.dart` |
 | RF24 | "E se eu comprar?": diz se cabe, quando cabe e qual cartão usar | `lib/folha_simulador.dart` |
 | RF25 | Importar a própria planilha (Excel ou CSV): lista de gastos ou um mês por coluna | `lib/planilha.dart` |
 | RF26 | Separar a casa do negócio, com retirada e sugestão de salário fixo | `lib/folha_trabalho.dart` |
-| RF27 | Avisar de cobrança repetida, valor fora do normal e compra grande em lugar novo | `lib/descobertas.dart` |
+| RF27 | Mostrar cobrança repetida, valor fora do normal e compra grande em lugar novo | `lib/descobertas.dart` |
 | RF28 | "Não reconheço": passo a passo do golpe e os 80 dias para contestar o Pix | `lib/folha_descobertas.dart` |
 | RF29 | Calendário da liberdade: quando cada parcela acaba e quanto sobra | `lib/descobertas.dart` |
 | RF30 | Contas de uma vez por ano (IPVA, matrícula) divididas por mês | `lib/tela_contas.dart` + `lib/folha_meta.dart` |
-| RF31 | Lembrar dos 7 dias para devolver e do fim da garantia | `lib/folha_lancamento.dart` |
+| RF31 | Mostrar no Início os 7 dias para devolver e o fim da garantia | `lib/folha_lancamento.dart` |
 | RF32 | Dizer o dia em que a compra passa para a próxima fatura | `lib/simulador.dart` |
 | RF33 | Quantos meses o dinheiro dura se a renda parar | `lib/simulador.dart` |
 | RF34 | Quem me deve: quanto falta e quantos dias costuma demorar | `lib/descobertas.dart` |
@@ -61,9 +61,15 @@ Muita gente (principalmente estudante) não sabe para onde vai o dinheiro do mê
 | RF36 | Falar ou escrever "gastei 30 na padaria" e fazer perguntas | `lib/fala.dart` + `lib/folha_falar.dart` |
 | RF37 | Ler o preço da etiqueta com a câmera, no Android (ainda não testado num celular) | `lib/fala.dart` + `Aparelho.kt` |
 | RF38 | Widget "livre hoje" para a tela inicial e a de fora do Z Flip (ainda não testado num celular) | `TelaDeFora.kt` |
+| RF39 | Lembretes no Android: conta que vence, fatura que fecha e prazo do Pix (ainda não testado num celular) | `lib/lembretes.dart` + `Lembretes.kt` |
+| RF40 | Conferir o saldo com o banco, no máximo uma vez por semana | `_Conferir` em `tela_inicio.dart` |
+| RF41 | Cobrar quem me deve: a mensagem abre pronta no WhatsApp, e a pessoa envia | `lib/folha_cobrar.dart` |
+| RF42 | Planilha para o contador, que abre certo no Excel em português | `lib/contador.dart` + `lib/folha_contador.dart` |
+| RF43 | Cópia de segurança: guardar tudo num arquivo e trazer de volta | `lib/copia.dart` + `lib/folha_copia.dart` |
 | RNF01 | Salvar os dados no aparelho, sem internet | `carteira.dart` com `shared_preferences` |
 | RNF02 | Tema claro e escuro | `lib/tema.dart` |
 | RNF03 | Funcionar no celular e no computador, com texto ampliado e menos movimento quando o aparelho pede | `casca.dart` e `duracao` em `tema.dart` |
+| RNF04 | No Android, a chave da conta fica cifrada no cofre do aparelho | `Cofre.kt` + `lib/conta.dart` |
 
 ## Estrutura do projeto
 
@@ -82,11 +88,15 @@ lib/
   assinaturas.dart      → REGRAS: o que se repete todo mês e quanto subiu
   descobertas.dart      → REGRAS: compra estranha, parcelas que acabam, prazos, luz e salário
   fala.dart             → REGRAS: entende o que foi dito e acha o preço na etiqueta
-  aparelho.dart         → voz, câmera e widget (o lado Android é Aparelho.kt)
+  aparelho.dart         → voz, câmera, widget, lembretes e cofre (o lado Android é Aparelho.kt)
+  lembretes.dart        → REGRAS: o que lembrar e em que dia
+  contador.dart         → REGRAS: a planilha para o contador
+  copia.dart            → a cópia de segurança, item por item
   folha_chegadas.dart   → conferir e lançar o que o banco avisou
   folha_assinatura.dart → quanto uma assinatura custa por ano
   bancos.dart           → a cara de cada cartão: cor, marca do banco e bandeira
-  tela_contas.dart      → contas do mês, cartões, quem me deve e contas fixas
+  tela_cartoes.dart     → a pilha de cartões e a fatura
+  tela_contas.dart      → contas do mês, quem me deve e contas fixas
   tela_analise.dart     → categorias, limites, próximos meses e últimos seis
   tela_metas.dart       → metas
   folha_lancamento.dart → criar, editar e parcelar
@@ -97,9 +107,17 @@ lib/
   folha_categoria.dart  → criar categoria
   folha_importar.dart   → escolher e conferir o extrato ou a planilha
   planilha.dart         → ler a planilha da pessoa (.xlsx ou .csv)
+  organizar.dart        → REGRAS: o que já aconteceu, o que vai para Contas e o que é todo mês
   simulador.dart        → quanto dá para gastar hoje e se uma compra cabe
   folha_simulador.dart  → "E se eu comprar?", a conta explicada e o acerto do saldo
   folha_conta.dart      → entrar, criar conta, trocar a senha e sair
+  folha_ajustes.dart    → conta, lembretes, importar, cópia, planilha, privacidade e cores
+  folha_copia.dart      → guardar e trazer a cópia de segurança
+  folha_contador.dart   → escolher o período da planilha
+  folha_cobrar.dart     → a mensagem do WhatsApp
+  folha_privacidade.dart → mostra docs/PRIVACIDADE.md dentro do app
+  primeiro_acesso.dart  → as perguntas de quem abre pela primeira vez
+  tutorial.dart         → o passo a passo com um gasto de exemplo
   conta.dart            → login e sincronização com a API
   teclado.dart          → valor em centavos e escolha da categoria
   graficos.dart         → os três gráficos, desenhados sem biblioteca
@@ -111,10 +129,14 @@ test/
   conta_test.dart      → sincronização: dois aparelhos, sem internet, reenvio
   simulador_test.dart  → testes do "livre para gastar" e do "E se"
   planilha_test.dart   → testes da leitura de planilhas
+  organizar_test.dart  → cada coisa importada no seu lugar, e datas futuras
   app_test.dart        → testes que usam o app como uma pessoa usaria
+  etapa5_test.dart     → lembretes, cobrança, planilha do contador e cofre
 docs/
   FIGMA.md             → guia do design
   TRELLO.md            → quadro de tarefas
+  PRIVACIDADE.md       → a política de privacidade, a mesma que abre no app
+  PUBLICAR.md          → a chave do Android e como gerar o app
   EXPLICACAO.md        → conceitos e perguntas prováveis na apresentação
 ```
 
@@ -123,27 +145,23 @@ docs/
 ## Como rodar
 
 1. Instale o Flutter: https://docs.flutter.dev/get-started/install (no Windows, depois rode `flutter doctor` para conferir). No Windows, ligue também o **Modo de Desenvolvedor** (`start ms-settings:developers`), que o Flutter exige para compilar plugins como o `shared_preferences`.
-2. Na pasta do projeto, gere as pastas de cada plataforma (Android, Web etc.). **Só precisa fazer uma vez**:
-   ```
-   flutter create --project-name controle_gastos .
-   ```
-   Esse comando não apaga os nossos arquivos, só cria o que está faltando.
-3. Baixe as bibliotecas:
+2. Na pasta do projeto, baixe as bibliotecas:
    ```
    flutter pub get
    ```
-4. Rode o app (num emulador, num celular ligado no USB ou no navegador):
+3. Rode o app (num emulador, num celular ligado no USB ou no navegador):
    ```
    flutter run
    ```
-5. Rode os testes:
+4. Rode os testes:
    ```
    flutter test
    ```
 
-Para gerar o app do celular (Android de 64 bits):
+O projeto usa o Flutter 3.50.0, no computador e na publicação automática. Ao atualizar um, atualize o outro em `.github/workflows`.
+Para gerar o app do celular é preciso ter a chave definitiva, que não fica no projeto. O passo a passo está em [docs/PUBLICAR.md](docs/PUBLICAR.md). Sem a chave, a geração para com uma mensagem, de propósito. Para só experimentar:
 ```
-flutter build apk --release --target-platform android-arm64 --split-per-abi
+flutter build apk --debug --target-platform android-arm64
 ```
 
 ## Conta e sincronização
@@ -164,6 +182,17 @@ flutter run --dart-define=FOLD_API=http://localhost:8080
 
 ## Limitações conhecidas (melhorias futuras)
 
-- A conta ainda não está no ar: a API só roda no computador.
+- A conta usa um servidor gratuito: depois de 15 minutos sem uso, ele leva cerca de 1 minuto para acordar.
+- Ainda não dá para trocar a senha por e-mail: falta ligar um serviço de envio.
 - O extrato é importado por arquivo: não há ligação direta com o banco.
-- O app avisa o que vence quando é aberto, mas não manda notificação.
+- Os lembretes só existem no Android, e podem atrasar alguns minutos para economizar bateria. No site e no iPhone, o que vence aparece quando o app é aberto.
+
+## Privacidade
+
+O que o app guarda, onde, por quanto tempo e como apagar está em [docs/PRIVACIDADE.md](docs/PRIVACIDADE.md). É o mesmo texto que abre no app, em Ajustes.
+
+## Licença e marcas
+
+O código está sob a [licença MIT](LICENSE). A fonte Manrope tem licença própria, a OFL.
+
+As marcas e os logotipos de bancos e bandeiras, em `assets/marcas/`, são dos seus donos e aparecem só para a pessoa reconhecer o próprio cartão. A **licença MIT não cobre** essas marcas: quem reaproveitar o código precisa cuidar disso por conta própria. O Fold não é de nenhum banco e não tem vínculo com nenhum deles.

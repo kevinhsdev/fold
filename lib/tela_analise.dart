@@ -7,20 +7,24 @@ import 'carteira.dart';
 import 'componentes.dart';
 import 'descobertas.dart' show calendarioDaLiberdade;
 import 'folha_descobertas.dart' show CartaoAguenta, CartaoLiberdade;
+import 'folha_simulador.dart' show BotaoDoQueFalta, explicarFalta;
 import 'folha_trabalho.dart' show SeletorDeLado;
 import 'graficos.dart';
 import 'planejamento.dart';
+import 'simulador.dart';
 import 'tela_inicio.dart' show SeletorDeMes;
 import 'tema.dart';
 import 'transacao.dart';
-import 'tutorial.dart' show Marco;
+import 'tutorial.dart' show DicaDaAba;
 
-class TelaAnalise extends StatefulWidget {
+class TelaAnalise extends StatelessWidget {
   final Carteira carteira;
   final DateTime mes, hoje;
   final ValueChanged<DateTime> aoMudarMes;
   final void Function([String? categoria]) aoAbrirLimite;
+  final ValueChanged<String> aoVerCompras;
   final bool comSeletor;
+  final int adiante; // meses à frente no seletor
   const TelaAnalise({
     super.key,
     required this.carteira,
@@ -28,27 +32,20 @@ class TelaAnalise extends StatefulWidget {
     required this.hoje,
     required this.aoMudarMes,
     required this.aoAbrirLimite,
+    required this.aoVerCompras,
     required this.comSeletor,
+    this.adiante = 0,
   });
-
-  @override
-  State<TelaAnalise> createState() => _TelaAnaliseState();
-}
-
-class _TelaAnaliseState extends State<TelaAnalise> {
-  String? _marcada; // categoria destacada na rosca
 
   @override
   Widget build(BuildContext context) {
     final cores = Cores.de(context);
-    final lista = widget.carteira.lista;
-    final panorama = widget.carteira.panorama(widget.hoje);
-    final partes = porCategoria(doMes(lista, widget.mes));
-    final total = partes.fold(0, (s, p) => s + p.value);
-    final marcada = partes.any((p) => p.key == _marcada) ? _marcada : null;
-    final valor = marcada == null
-        ? total
-        : partes.firstWhere((p) => p.key == marcada).value;
+    final lista = carteira.lista;
+    final panorama = carteira.panorama(hoje);
+    final partes = panorama.porCategoria(mes);
+    final devolvido = panorama.devolvido(mes);
+    final gastos = partes.fold(0, (s, p) => s + p.value);
+    final total = gastos - devolvido; // o mesmo "Saiu" do Início
 
     TextStyle titulo() => TextStyle(
       fontSize: 18,
@@ -60,104 +57,104 @@ class _TelaAnaliseState extends State<TelaAnalise> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 128),
       children: [
-        if (widget.comSeletor) ...[
+        if (comSeletor) ...[
           const TituloDaTela('Análise'),
           const SizedBox(height: 20),
-          SeletorDeLado(widget.carteira),
+          SeletorDeLado(carteira),
           SeletorDeMes(
-            mes: widget.mes,
-            hoje: widget.hoje,
+            mes: mes,
+            hoje: hoje,
             lista: lista,
-            aoMudar: widget.aoMudarMes,
+            adiante: adiante,
+            aoMudar: aoMudarMes,
           ),
           const SizedBox(height: 16),
         ],
-        Marco(
-          'rosca',
-          child: Cartao(
-            child: partes.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 48),
-                    child: Text(
-                      'Sem gastos em ${nomeDoMes(widget.mes)}.\nQuando houver, eles aparecem aqui por categoria.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 15,
-                        height: 1.45,
-                        fontWeight: FontWeight.w500,
-                        color: cores.tintaSuave,
+        DicaDaAba(carteira, 3),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: partes.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 48),
+                  child: Text(
+                    'Sem gastos em ${nomeDoMes(mes)}.\nQuando houver, eles aparecem aqui por categoria.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 15,
+                      height: 1.45,
+                      fontWeight: FontWeight.w500,
+                      color: cores.tintaSuave,
+                    ),
+                  ),
+                )
+              : Column(
+                  children: [
+                    const SizedBox(height: 8),
+                    Rosca(
+                      key: ValueKey(mes),
+                      partes: partes,
+                      centro: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Gastos',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: cores.tintaSuave,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          FittedBox(
+                            child: NumeroRolante(
+                              formatarDinheiro(total),
+                              estilo: TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.6,
+                                color: cores.tinta,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  )
-                : Column(
-                    children: [
-                      const SizedBox(height: 8),
-                      Rosca(
-                        key: ValueKey(widget.mes),
-                        partes: partes,
-                        marcada: marcada,
-                        centro: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              marcada ?? 'Gastos',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: cores.tintaSuave,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            FittedBox(
-                              child: NumeroRolante(
-                                formatarDinheiro(valor),
-                                estilo: TextStyle(
-                                  fontSize: 24,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: -0.6,
-                                  color: cores.tinta,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                    const SizedBox(height: 20),
+                    for (final p in partes)
+                      _Linha(
+                        categoria: p.key,
+                        centavos: p.value,
+                        fracao: p.value / gastos,
+                        aoTocar: () => aoVerCompras(p.key),
                       ),
-                      const SizedBox(height: 20),
-                      for (final p in partes)
-                        _Linha(
-                          categoria: p.key,
-                          centavos: p.value,
-                          fracao: p.value / total,
-                          marcada: p.key == marcada,
-                          aoTocar: () => setState(
-                            () => _marcada = p.key == marcada ? null : p.key,
-                          ),
-                        ),
-                    ],
-                  ),
-          ),
+                    if (devolvido > 0)
+                      LinhaDeItem(
+                        icone: IconeCategoria('Reembolso', tamanho: 40),
+                        titulo: 'Devolvido no cartão',
+                        detalhe: 'Já descontado do total',
+                        valor: '− ${formatarDinheiro(devolvido)}',
+                      ),
+                  ],
+                ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 24),
         // Limite é da pessoa: no lado do negócio ele não aparece.
-        if (widget.carteira.lado != Lado.trabalho) ...[
-          Marco(
-            'limites',
-            child: _CartaoLimites(
-              limites: widget.carteira.limites,
-              categorias: widget.carteira.categorias(entrada: false),
-              lista: widget.carteira.listaDaPessoa,
-              mes: widget.mes,
-              aoAbrir: widget.aoAbrirLimite,
-            ),
+        if (carteira.lado != Lado.trabalho) ...[
+          _CartaoLimites(
+            limites: carteira.limites,
+            categorias: carteira.categorias(entrada: false),
+            panorama: carteira.simulador(hoje).panorama,
+            mes: mes,
+            aoAbrir: aoAbrirLimite,
           ),
           const SizedBox(height: 12),
         ],
-        CartaoLiberdade(calendarioDaLiberdade(panorama), hoje: widget.hoje),
+        CartaoLiberdade(calendarioDaLiberdade(panorama), hoje: hoje),
         const SizedBox(height: 12),
-        _CartaoPrevisao(panorama),
-        if (widget.carteira.lado != Lado.trabalho && lista.isNotEmpty) ...[
+        _CartaoPrevisao(carteira, carteira.futuro(hoje)),
+        if (carteira.lado != Lado.trabalho && lista.isNotEmpty) ...[
           const SizedBox(height: 12),
-          CartaoAguenta(widget.carteira.simulador(widget.hoje)),
+          CartaoAguenta(carteira, carteira.simulador(hoje)),
         ],
         const SizedBox(height: 12),
         Cartao(
@@ -201,12 +198,7 @@ class _TelaAnaliseState extends State<TelaAnalise> {
                 ),
               ),
               const SizedBox(height: 12),
-              BarrasDosMeses(
-                lista: lista,
-                mes: widget.mes,
-                hoje: widget.hoje,
-                aoEscolher: widget.aoMudarMes,
-              ),
+              BarrasDosMeses(panorama, mes: mes, aoEscolher: aoMudarMes),
             ],
           ),
         ),
@@ -219,162 +211,102 @@ class _Linha extends StatelessWidget {
   final String categoria;
   final int centavos;
   final double fracao;
-  final bool marcada;
   final VoidCallback aoTocar;
   const _Linha({
     required this.categoria,
     required this.centavos,
     required this.fracao,
-    required this.marcada,
     required this.aoTocar,
   });
 
   @override
   Widget build(BuildContext context) {
-    final cores = Cores.de(context);
     final porcento = fracao < 0.01 ? '<1%' : '${(fracao * 100).round()}%';
-    return Toque(
-      aoTocar: aoTocar,
-      rotulo: '$categoria: ${formatarDinheiro(centavos)}, $porcento',
-      marcado: marcada,
-      escala: 0.98,
-      child: AnimatedContainer(
-        duration: duracao(context, 180),
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: marcada ? cores.relevo : cores.relevo.withValues(alpha: 0),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Row(
-          children: [
-            IconeCategoria(categoria, tamanho: 40),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                categoria,
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: cores.tinta,
-                ),
-              ),
-            ),
-            Text(
-              formatarDinheiro(centavos),
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: cores.tinta,
-                fontFeatures: algarismosFixos,
-              ),
-            ),
-            SizedBox(
-              width: 48,
-              child: Text(
-                porcento,
-                textAlign: TextAlign.right,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: cores.tintaSuave,
-                  fontFeatures: algarismosFixos,
-                ),
-              ),
-            ),
-          ],
-        ),
+    return LinhaDeItem(
+      icone: IconeCategoria(categoria, tamanho: 40),
+      titulo: categoria,
+      detalhe: '$porcento dos gastos',
+      valor: formatarDinheiro(centavos),
+      rotulo:
+          '$categoria: ${formatarDinheiro(centavos)}, $porcento. Ver as compras',
+      seta: Icon(
+        Icons.chevron_right_rounded,
+        color: Cores.de(context).tintaSuave,
       ),
+      aoTocar: aoTocar,
     );
   }
 }
 
-// O "mês a mês" da planilha: o que entra, o que sai e com quanto a pessoa
-// termina cada um dos próximos doze meses.
+// Com quanto ela termina cada um dos próximos doze meses, pela mesma conta do
+// "E se eu comprar?".
 class _CartaoPrevisao extends StatelessWidget {
-  final Panorama panorama;
-  const _CartaoPrevisao(this.panorama);
+  final Carteira carteira;
+  final Simulador simulador;
+  const _CartaoPrevisao(this.carteira, this.simulador);
 
   @override
   Widget build(BuildContext context) {
     final cores = Cores.de(context);
+    final panorama = simulador.panorama;
     final planejou = panorama.fixas.isNotEmpty || panorama.cartoes.isNotEmpty;
-    final meses = panorama.previsao(12);
-    final vermelho = meses.where((m) => m.acumulado < 0).firstOrNull;
-    final ultimo = meses.last;
+    final temRenda = panorama.fixas.any((f) => f.ehEntrada);
+    final meses = simulador.proximos;
+    final vermelho = meses.where((m) => m.sobra < 0).firstOrNull;
+    final falta = simulador.falta;
+    final negocio = carteira.lado == Lado.trabalho;
 
-    Widget linha(List<String> celulas, List<Color?> tons, {bool topo = false}) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          children: [
-            for (final (i, texto) in celulas.indexed)
-              Expanded(
-                flex: i == 0 ? 3 : 4,
-                child: Text(
-                  texto,
-                  textAlign: i == 0 ? TextAlign.left : TextAlign.right,
-                  maxLines: 1,
-                  style: letra(
-                    context,
-                    topo ? 12 : 14,
-                    peso: topo || i != 0 && i != 3 ? 600 : 700,
-                    suave: topo || i == 1 || i == 2,
-                    cor: tons[i],
-                  ),
-                ),
-              ),
-          ],
-        ),
-      );
-    }
+    Widget frase(String texto, {Color? cor}) => Text(
+      texto,
+      style: letra(
+        context,
+        14,
+        peso: cor == null ? 500 : 600,
+        suave: cor == null,
+        cor: cor,
+      ).copyWith(height: 1.45),
+    );
 
-    const semCor = <Color?>[null, null, null, null];
     return Cartao(
-      recuo: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+      recuo: const EdgeInsets.all(12),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const CabecalhoDeSecao('Próximos meses'),
-            Text(
-              !planejou
-                  ? 'Cadastre suas contas fixas e cartões em Contas para ver com quanto você termina cada mês.'
-                  : vermelho != null
-                  ? 'Só com o que já está marcado, falta dinheiro em ${nomeDoMes(vermelho.mes)}.'
-                  : 'Só com o que já está marcado, você chegaria a ${nomeDoMes(ultimo.mes)} com ${formatarDinheiro(ultimo.acumulado)}.',
-              style: letra(
-                context,
-                14,
-                suave: vermelho == null || !planejou,
-                cor: planejou && vermelho != null ? cores.gasto : null,
-              ).copyWith(height: 1.45),
-            ),
-            if (planejou) ...[
-              const SizedBox(height: 8),
-              linha(
-                const ['Mês', 'Entra', 'Sai', 'Saldo no fim'],
-                semCor,
-                topo: true,
+            if (falta != null) ...[
+              frase(
+                'Ainda não sei dizer. ${negocio ? 'Com um mês completo de gastos do negócio, eu mostro.' : explicarFalta(falta)}',
               ),
-              for (final m in meses)
-                linha(
-                  [
-                    m.mes.month == 1
-                        ? '${mesCurto(m.mes)} ${m.mes.year % 100}'
-                        : mesCurto(m.mes),
-                    formatarInteiro(m.entradas),
-                    formatarInteiro(m.contas + m.cartoes),
-                    formatarInteiro(m.acumulado),
-                  ],
-                  [null, null, null, m.acumulado < 0 ? cores.gasto : null],
-                ),
-              const SizedBox(height: 4),
+              if (!negocio) ...[
+                const SizedBox(height: 12),
+                BotaoDoQueFalta(carteira, falta),
+              ],
+              const SizedBox(height: 8),
+            ] else if (!planejou)
+              frase(
+                'Cadastre o salário e as contas fixas, na aba Contas, para ver com quanto você termina cada mês.',
+              )
+            else ...[
+              frase(
+                vermelho != null
+                    ? 'Do jeito que está, falta dinheiro em ${nomeDoMes(vermelho.mes)}.'
+                    : 'Do jeito que está, não falta dinheiro em nenhum mês.',
+                cor: vermelho != null ? cores.gasto : null,
+              ),
+              const SizedBox(height: 16),
+              LinhaDosMeses(meses),
+              const SizedBox(height: 12),
               Text(
-                'Em reais. Conta o que já foi lançado, as contas fixas e as faturas. O mercado e os outros gastos do dia a dia ainda vão sair daí.',
+                [
+                  'Já tirei as contas, as faturas, as metas e ${formatarDinheiro(simulador.diaADia!)} por mês do dia a dia.',
+                  if (!temRenda)
+                    'Não há salário nas contas fixas, então não conto renda nenhuma.',
+                ].join(' '),
                 style: letra(
                   context,
-                  12,
+                  13,
                   peso: 500,
                   suave: true,
                 ).copyWith(height: 1.45),
@@ -391,13 +323,13 @@ class _CartaoPrevisao extends StatelessWidget {
 class _CartaoLimites extends StatelessWidget {
   final Map<String, int> limites;
   final List<String> categorias;
-  final List<Transacao> lista;
+  final Panorama panorama;
   final DateTime mes;
   final void Function([String? categoria]) aoAbrir;
   const _CartaoLimites({
     required this.limites,
     required this.categorias,
-    required this.lista,
+    required this.panorama,
     required this.mes,
     required this.aoAbrir,
   });
@@ -408,7 +340,7 @@ class _CartaoLimites extends StatelessWidget {
     // Quem está mais perto de estourar aparece primeiro.
     final linhas = [
       for (final MapEntry(key: nome, value: limite) in limites.entries)
-        (nome: nome, limite: limite, gasto: gastoDaCategoria(lista, mes, nome)),
+        (nome: nome, limite: limite, gasto: panorama.gastoDe(nome, mes)),
     ]..sort((a, b) => (b.gasto / b.limite).compareTo(a.gasto / a.limite));
     final temLivre = categorias.any((c) => !limites.containsKey(c));
 
@@ -443,7 +375,7 @@ class _CartaoLimites extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
               child: Text(
-                'Escolha quanto quer gastar por mês numa categoria e o Fold avisa quando chegar perto.',
+                'Escolha quanto quer gastar por mês numa categoria. Quando chegar perto, o aviso aparece aqui no app.',
                 style: TextStyle(
                   fontSize: 14,
                   height: 1.45,
@@ -453,6 +385,10 @@ class _CartaoLimites extends StatelessWidget {
               ),
             ),
           for (final l in linhas) _linha(context, l.nome, l.gasto, l.limite),
+          if (linhas.isNotEmpty && panorama.cartoes.isNotEmpty)
+            const Convite(
+              'Compra no cartão conta no mês em que a fatura vence.',
+            ),
         ],
       ),
     );

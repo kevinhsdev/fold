@@ -111,19 +111,9 @@ final _enviou = RegExp(
 );
 final _comprou = RegExp(r'\bcompra\b|\bcomprou\b');
 
-const _dinheiro =
-    r'(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2}|\d{1,3}(?:\.\d{3})+|\d+\.\d{2}(?!\d)|\d+)';
-final _valor = RegExp('(?:R\\\$\\s*$_dinheiro|$_dinheiro\\s+reais)');
-final _parcelas = RegExp(
-  r'\b(?:em\s+)?(\d{1,2})\s*(?:x|vezes|parcelas)\b(?:\s+de\s+(R\$\s*[\d.,]*\d))?',
-  caseSensitive: false,
+final _valor = RegExp(
+  '(?:R\\\$\\s*$dinheiroEscrito|$dinheiroEscrito\\s+reais)',
 );
-
-int _centavos(String texto) => lerValor(
-  RegExp(r'^\d{1,3}(\.\d{3})+$').hasMatch(texto)
-      ? texto.replaceAll('.', '')
-      : texto,
-)!;
 
 // Devolve null quando o aviso não é de dinheiro que saiu ou entrou.
 Chegada? lerAviso(String app, String titulo, String texto, DateTime quando) {
@@ -144,24 +134,12 @@ Chegada? lerAviso(String app, String titulo, String texto, DateTime quando) {
   if (!entrou && !comprou && !_enviou.hasMatch(simples)) return null;
 
   // "R$ 300,00 em 3x de R$ 100,00" vale 300; só "3x de R$ 100,00", também.
-  final parcelas = comprou ? _parcelas.firstMatch(corpo) : null;
-  final vezes = int.parse(parcelas?[1] ?? '1').clamp(1, 24);
-  final semParcelas = parcelas == null
-      ? corpo
-      : corpo.replaceRange(parcelas.start, parcelas.end, ' ');
+  final (:vezes, :total, resto: semParcelas) = comprou
+      ? separarParcelas(corpo)
+      : (vezes: 1, total: null, resto: corpo);
   final cheio = _valor.firstMatch(semParcelas);
-  final daParcela = parcelas?[2] == null
-      ? null
-      : _valor.firstMatch(parcelas![2]!);
-  final int centavos;
-  if (cheio != null) {
-    centavos = _centavos(cheio[1] ?? cheio[2]!);
-  } else if (daParcela != null) {
-    centavos = _centavos(daParcela[1]!) * vezes;
-  } else {
-    return null;
-  }
-  if (centavos == 0 || centavos > 99999999) return null;
+  final centavos = cheio == null ? total : lerValor(cheio[1] ?? cheio[2]!);
+  if (centavos == null || centavos == 0 || centavos > 99999999) return null;
 
   final banco = bancoDoApp(app);
   final nome = _quem(
@@ -232,7 +210,8 @@ class ChegadaConferida {
 
   bool get semCartao => chegada.noCartao && cartao == null && !escolhido;
   // Dá para lançar sem perguntar nada?
-  bool get certa => item.motivo == Motivo.novo && !semCartao;
+  bool get certa =>
+      item.motivo == Motivo.novo && !semCartao && !item.faltaConta;
 
   List<Transacao> transacoes() {
     final t = item.paraTransacao(cartao);
@@ -363,6 +342,19 @@ class Avisos extends ChangeNotifier {
       ..addAll(itens)
       ..sort((a, b) => b.linha.data.compareTo(a.linha.data));
   });
+
+  // Saiu da conta: os gastos à espera são de quem saiu, aqui e no que o
+  // Android ainda guarda. O que já foi visto fica: é só um código, e evita que
+  // um aviso ainda na barra volte.
+  Future<void> esvaziar() async {
+    sozinho = dispensado = false;
+    _chegadas.clear();
+    await _salvar();
+    await buscar();
+    _chegadas.clear();
+    notifyListeners();
+    await _salvar();
+  }
 
   void lancarSozinho(bool v) => _mudar(() => sozinho = v);
   void dispensar() => _mudar(() => dispensado = true);

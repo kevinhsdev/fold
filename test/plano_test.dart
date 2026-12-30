@@ -93,9 +93,18 @@ void main() {
 
     final p = lerPlano(planilha, hoje)!;
     final desfazer = c.aplicarPlano(p, hoje);
-    // O que a pessoa digitou fica.
-    expect(ver(c).movimento(dez), (entrou: 350000, saiu: 421000));
-    expect(ver(c).movimento(jan), (entrou: 300000, saiu: 210000));
+    // O que a pessoa digitou fica; das contas da planilha, nada foi pago ainda.
+    expect(ver(c).movimento(dez), (entrou: 0, saiu: 341000));
+    expect(ver(c).movimento(jan), (entrou: 0, saiu: 130000));
+    // Somando o que está em Contas, os meses batem com os da planilha.
+    for (final (mes, entrou, saiu) in [
+      (dez, 350000, 80000),
+      (jan, 300000, 80000),
+    ]) {
+      final aVencer = doMes(c.tudo(hoje).previstos(jan), mes);
+      expect(somar(aVencer, entrada: true), entrou);
+      expect(somar(aVencer, entrada: false), saiu);
+    }
     final quantas = c.todas.length;
 
     c.aplicarPlano(p, hoje);
@@ -104,6 +113,7 @@ void main() {
 
     desfazer();
     expect(c.cartoes, isEmpty);
+    expect(c.todasFixas, isEmpty);
     expect(c.todas, hasLength(antigas.length + 1));
   });
 

@@ -23,9 +23,10 @@ class FolhaMeta extends StatefulWidget {
 }
 
 class _FolhaMetaState extends State<FolhaMeta> with DigitaValor, PedeNome {
-  final _hoje = DateTime.now();
+  final _hoje = relogio();
   late DateTime? _prazo = widget.editar?.prazo ?? widget.anual?.prazo;
-  late int _ano = (_prazo ?? _hoje).year;
+  // Em dezembro, o prazo que faz sentido já é no ano que vem.
+  late int _ano = _prazo?.year ?? _hoje.year + (_hoje.month == 12 ? 1 : 0);
   bool _escolhendo = false;
   bool get _anual => widget.anual != null || (widget.editar?.anual ?? false);
 
@@ -59,6 +60,11 @@ class _FolhaMetaState extends State<FolhaMeta> with DigitaValor, PedeNome {
       autofocus: true,
       onKeyEvent: tecla,
       child: Folha(
+        rodape: BotaoPrincipal(
+          _anual ? 'Salvar conta' : 'Salvar meta',
+          rotulo: 'Salvar',
+          aoTocar: _salvar,
+        ),
         child: Column(
           children: [
             TopoDaFolha(
@@ -116,14 +122,6 @@ class _FolhaMetaState extends State<FolhaMeta> with DigitaValor, PedeNome {
               ),
             ),
             painel(_escolhendo ? _meses() : teclado),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: BotaoPrincipal(
-                _anual ? 'Salvar conta' : 'Salvar meta',
-                rotulo: 'Salvar',
-                aoTocar: _salvar,
-              ),
-            ),
           ],
         ),
       ),
@@ -203,7 +201,7 @@ class _FolhaGuardarState extends State<FolhaGuardar> with DigitaValor {
         meta,
         centavos,
         adivinharCategoria(meta.nome, todas, ehEntrada: false),
-        DateTime.now(),
+        relogio(),
       );
       return Navigator.pop(context);
     }
@@ -217,11 +215,22 @@ class _FolhaGuardarState extends State<FolhaGuardar> with DigitaValor {
   @override
   Widget build(BuildContext context) {
     final meta = widget.meta;
-    final sugestao = meta.porMes(DateTime.now());
+    final sugestao = meta.porMes(relogio());
     return Focus(
       autofocus: true,
       onKeyEvent: tecla,
       child: Folha(
+        rodape: BotaoPrincipal(
+          _paguei
+              ? 'Paguei'
+              : _tirar
+              ? 'Tirar da meta'
+              : meta.anual
+              ? 'Guardar para ${meta.nome}'
+              : 'Guardar na meta',
+          rotulo: 'Salvar',
+          aoTocar: _salvar,
+        ),
         child: Column(
           children: [
             TopoDaFolha(
@@ -280,18 +289,6 @@ class _FolhaGuardarState extends State<FolhaGuardar> with DigitaValor {
                 aoDigitar: digitar,
                 aoVoltar: voltar,
                 aoLimpar: () => voltar(tudo: true),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: BotaoPrincipal(
-                _paguei
-                    ? 'Paguei'
-                    : _tirar
-                    ? 'Tirar da meta'
-                    : 'Guardar na meta',
-                rotulo: 'Salvar',
-                aoTocar: _salvar,
               ),
             ),
           ],

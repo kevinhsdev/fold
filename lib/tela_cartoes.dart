@@ -10,7 +10,8 @@ import 'componentes.dart';
 import 'pilha_de_cartoes.dart';
 import 'planejamento.dart';
 import 'transacao.dart';
-import 'tutorial.dart' show Marco;
+import 'tema.dart';
+import 'tutorial.dart' show DicaDaAba;
 
 class TelaCartoes extends StatelessWidget {
   final Carteira carteira;
@@ -54,6 +55,7 @@ class TelaCartoes extends StatelessWidget {
               : CabecalhoDeSecao('Meus cartões', acao: criar),
         ),
         const SizedBox(height: 16),
+        if (carteira.temDica(1)) _margem(DicaDaAba(carteira, 1)),
         if (cartoes.isEmpty)
           _margem(
             Cartao(
@@ -96,15 +98,12 @@ class TelaCartoes extends StatelessWidget {
     );
 
     return [
-      Marco(
-        'pilha',
-        child: PilhaDeCartoes(
-          faturas: faturas,
-          atual: atual,
-          usado: panorama.usado,
-          hoje: hoje,
-          aoEscolher: (i) => aoVer(cartoes[i], mes),
-        ),
+      PilhaDeCartoes(
+        faturas: faturas,
+        atual: atual,
+        usado: panorama.usado,
+        hoje: hoje,
+        aoEscolher: (i) => aoVer(cartoes[i], mes),
       ),
       const SizedBox(height: 16),
       _margem(
@@ -155,6 +154,19 @@ class TelaCartoes extends StatelessWidget {
                   ),
                 ),
               ),
+              if (fatura.vencida(hoje))
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+                  child: Text(
+                    'Venceu em ${fatura.vencimento.day} de ${mesCurto(fatura.vencimento)} e não foi marcada como paga.',
+                    style: letra(
+                      context,
+                      14,
+                      peso: 700,
+                      cor: Cores.de(context).gasto,
+                    ).copyWith(height: 1.4),
+                  ),
+                ),
               // Antes das compras: a lista pode ser longa.
               if (fatura.total > 0 && fatura.fechada(hoje))
                 Padding(

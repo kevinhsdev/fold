@@ -46,9 +46,11 @@ Simulador ver({
   List<CartaoDeCredito> cartoes = const [],
   List<Meta> metas = const [],
   DateTime? em,
+  int? porMes, // o gasto médio, em reais: sem ele o simulador não responde
 }) => Simulador(
   Panorama(lista: lista, fixas: fixas, cartoes: cartoes, hoje: em ?? hoje),
   metas,
+  porMes == null ? null : porMes * 100,
 );
 
 void main() {
@@ -141,20 +143,21 @@ void main() {
     final renda = [fixa(1000, 5, entrada: true), fixa(900, 10)];
 
     test('cabe, aperta e não cabe', () {
-      final s = ver(lista: [saldo], fixas: renda);
+      final s = ver(lista: [saldo], fixas: renda, porMes: 0);
       expect(s.simular(50000, 1).veredito, Veredito.cabe);
       expect(s.simular(105000, 1).veredito, Veredito.naoCabe);
       expect(s.simular(105000, 1).sobra, -5000);
       final aperta = ver(
         lista: [saldo],
         fixas: [fixa(1000, 5, entrada: true), fixa(1000, 10)],
+        porMes: 0,
       );
       final r = aperta.simular(95000, 2);
       expect((r.veredito, r.mes), (Veredito.aperta, jan));
     });
 
     test('sugere o menor parcelamento e o primeiro mês que cabem', () {
-      final s = ver(lista: [saldo], fixas: renda);
+      final s = ver(lista: [saldo], fixas: renda, porMes: 0);
       final r = s.simular(120000, 1);
       expect(r.vezesQueCabem, 3); // em 2x, janeiro ficaria com 1100 - 1200
       expect(r.quandoCabe, fev); // 1000 + 100 + 100

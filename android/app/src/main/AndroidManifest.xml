@@ -1,7 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Só para sincronizar a conta, que é opcional. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Lembrar das contas. O Android só pergunta quando a pessoa liga os
+         lembretes, em Ajustes. A segunda é para remarcar depois de reiniciar. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- A cópia automática do Google: só cifrada, e sem a chave da conta. -->
     <application
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/copia_automatica"
+        android:fullBackupContent="@xml/copia_automatica_antiga"
         android:label="Fold"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
@@ -52,6 +60,18 @@
             <meta-data
                 android:name="com.samsung.android.appwidget.provider"
                 android:resource="@xml/tela_de_fora_samsung"/>
+        </receiver>
+        <!-- Os lembretes: dispara na hora marcada e remarca quando o celular
+             reinicia, o relógio muda ou o app é atualizado. -->
+        <receiver
+            android:name=".Lembretes"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.TIME_SET"/>
+                <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+            </intent-filter>
         </receiver>
         <!-- Empresta ao app da câmera o lugar onde a foto da etiqueta fica. -->
         <provider

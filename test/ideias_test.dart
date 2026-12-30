@@ -47,6 +47,26 @@ void main() {
     await fonte.load();
   });
 
+  testWidgets('em "Tudo", o saldo avisa que soma o negócio', (t) async {
+    await abrir(
+      t,
+      salvo: {
+        ...salvo([gasto('Salário', 1000, entrada: true)]),
+        'saldosDitos': ['pessoal'],
+      },
+    );
+    expect(find.textContaining('Saldo total'), findsOneWidget);
+    await tocar(t, botao('Contas'));
+    await rolarAte(t, find.text('Casa e negócio'));
+    await tocar(t, find.text('Casa e negócio'));
+    await t.enterText(find.byType(EditableText), 'Consultório');
+    await tocar(t, botao('Separar'));
+    await tocar(t, botao('Início'));
+    expect(find.textContaining('Saldo total'), findsOneWidget);
+    await tocar(t, botao('Tudo'));
+    expect(find.textContaining('Saldo com Consultório'), findsOneWidget);
+  });
+
   testWidgets('separa o consultório, lança nele e retira', (t) async {
     await abrir(t, salvo: salvo([gasto('Salário', 1000, entrada: true)]));
     await tocar(t, botao('Contas'));
@@ -58,7 +78,7 @@ void main() {
     await tocar(t, botao('Separar'));
     await tocar(t, botao('Início'));
     await tocar(t, botao('Consultório'));
-    expect(find.text('Em Consultório'), findsOneWidget);
+    expect(find.text('Saldo de Consultório'), findsOneWidget);
 
     await lancar(t, '50000', 'Luvas');
     await tocar(t, botao('Retirar'));
@@ -133,6 +153,7 @@ void main() {
       await tocar(t, botao('Mês anterior'));
     }
     await tocar(t, item('Pix estranho'));
+    await tocar(t, botao('Mais opções'));
     await tocar(t, botao('Não reconheço'));
     expect(find.text('Faltam 75 dias para contestar'), findsOneWidget);
     await tocar(t, botao('Acompanhar o prazo'));
@@ -147,6 +168,7 @@ void main() {
     await t.tap(botao('Novo lançamento'));
     await t.pumpAndSettle();
     await digitar(t, '20000');
+    await tocar(t, botao('Mais opções'));
     await tocar(t, botao('Troca e garantia'));
     await tocar(t, botao('Comprei pela internet'));
     await tocar(t, botao('1 ano'));
@@ -160,6 +182,8 @@ void main() {
     expect(detalhes['garantiaAte'], isNotNull);
 
     await tocar(t, botao('Contas'));
+    await rolarAte(t, find.text('Uma vez por ano'));
+    await tocar(t, find.text('Uma vez por ano'));
     final ipva = botao('IPVA');
     await rolarAte(t, ipva);
     await t.tap(ipva);
@@ -178,6 +202,7 @@ void main() {
     await tocar(t, botao('Ver com exemplos'));
     await tocar(t, botao('Contas'));
     await rolarAte(t, find.text('Luz e água'));
+    await tocar(t, find.text('Luz e água'));
     await rolarAte(t, find.textContaining('kWh'));
     await t.tap(find.textContaining('kWh').first);
     await t.pumpAndSettle();
@@ -208,7 +233,7 @@ void main() {
         await tocar(t, botao('Posso?'));
         return;
       }
-      await tocar(t, botao('Consultório'));
+      await tocar(t, botao('Negócio')); // sem nome escolhido
       await tocar(t, find.text('Salário próprio'));
       await t.tap(botao('Fechar'));
       await t.pumpAndSettle();

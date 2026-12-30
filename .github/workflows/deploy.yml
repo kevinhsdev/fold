@@ -1,6 +1,6 @@
 # Publica o app no GitHub Pages automaticamente a cada "git push" na branch main.
 # Passo a passo que o GitHub executa: baixa o código -> instala o Flutter ->
-# roda os testes -> compila a versão web -> publica no site.
+# confere o código e roda os testes -> compila a versão web -> publica no site.
 name: Publicar no GitHub Pages
 
 on:
@@ -25,15 +25,27 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4 # baixa o código do repositório
+      # Trava: não publica enquanto a política de privacidade não disser com quem
+      # falar. O texto a trocar é o [preencher].
+      - name: A política de privacidade tem contato?
+        run: |
+          if [ ! -s docs/PRIVACIDADE.md ] || grep -n -F '[preencher' docs/PRIVACIDADE.md; then
+            echo '::error file=docs/PRIVACIDADE.md::Falta trocar o [preencher] pelo contato. O Fold não foi publicado.'
+            exit 1
+          fi
       - uses: subosito/flutter-action@v2 # instala o Flutter
         with:
           channel: stable
+          flutter-version: 3.50.0 # a mesma do computador; suba as duas juntas
           cache: true
       - run: flutter pub get # baixa as bibliotecas
+      - run: flutter analyze # erro ou aviso no código também para aqui
       - run: flutter test # se algum teste falhar, para aqui e NÃO publica
       # FOLD_API é o endereço da API (Settings > Variables). Sem ele o app
       # funciona só no aparelho e o botão de criar conta não aparece.
-      - run: flutter build web --release --base-href /fold/ --dart-define=FOLD_API=${{ vars.FOLD_API }}
+      # FOLD_EMAIL=true só depois que o servidor mandar e-mail de verdade: é o que
+      # mostra o "Esqueci a senha".
+      - run: flutter build web --release --base-href /fold/ --dart-define=FOLD_API=${{ vars.FOLD_API }} --dart-define=FOLD_EMAIL=${{ vars.FOLD_EMAIL }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

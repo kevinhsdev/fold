@@ -9,6 +9,7 @@ import 'carteira.dart';
 import 'componentes.dart';
 import 'descobertas.dart';
 import 'fala.dart' show descreverMeses;
+import 'folha_simulador.dart' show BotaoDoQueFalta, explicarFalta;
 import 'simulador.dart';
 import 'tema.dart';
 import 'transacao.dart';
@@ -52,7 +53,7 @@ class FolhaEstranha extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  '${t.descricao} · ${formatarDia(t.data, DateTime.now())}',
+                  '${t.descricao} · ${formatarDia(t.data, relogio())}',
                   textAlign: TextAlign.center,
                   style: letra(context, 15, peso: 700),
                 ),
@@ -104,7 +105,7 @@ class FolhaGolpe extends StatelessWidget {
     final cores = Cores.de(context);
     final marcado = t.detalhes?.golpe ?? false;
     final noCartao = carteira.cartoes.any((c) => c.codigo == t.cartao);
-    final resta = restaParaContestar(t, DateTime.now());
+    final resta = restaParaContestar(t, relogio());
     final passos = noCartao
         ? const [
             (
@@ -230,7 +231,7 @@ class FolhaGolpe extends StatelessWidget {
                     aoTocar: () {
                       carteira.guardarTodos([
                         t.comDetalhe('golpe', false),
-                        devolver(t, DateTime.now()),
+                        ...devolver(t, carteira.tudo(relogio())),
                       ]);
                       Navigator.pop(context);
                     },
@@ -410,37 +411,6 @@ class FolhaConsumo extends StatelessWidget {
 
 // ------------------------- CARTÕES DAS TELAS -------------------------
 
-class CartaoConsumo extends StatelessWidget {
-  final List<List<Transacao>> contas;
-  final ValueChanged<List<Transacao>> aoAbrir;
-  const CartaoConsumo(this.contas, {super.key, required this.aoAbrir});
-
-  @override
-  Widget build(BuildContext context) => Cartao(
-    recuo: const EdgeInsets.all(12),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Padding(
-          padding: EdgeInsets.only(left: 8),
-          child: CabecalhoDeSecao('Luz e água'),
-        ),
-        for (final c in contas)
-          LinhaDeItem(
-            icone: IconeCategoria(c.first.categoria, tamanho: 40),
-            titulo: c.first.descricao,
-            detalhe: c.length == 1
-                ? 'Falta a próxima para comparar'
-                : resumirConsumo(Consumo(c[1], c[0]), curto: true),
-            valor:
-                '${formatarMedida(c.first.detalhes!.consumo!)} ${unidadeDe(c.first.descricao) ?? 'kWh'}',
-            aoTocar: () => aoAbrir(c),
-          ),
-      ],
-    ),
-  );
-}
-
 String descreverPrazo(Prazo p) {
   final quando = switch (p.dias) {
     0 => 'só até hoje',
@@ -449,41 +419,6 @@ String descreverPrazo(Prazo p) {
     _ => 'até ${mesCurto(p.ate)} de ${p.ate.year}',
   };
   return p.troca ? 'Dá para devolver, $quando' : 'Na garantia, $quando';
-}
-
-class CartaoPrazos extends StatelessWidget {
-  final List<Prazo> prazos;
-  final ValueChanged<Transacao> aoAbrir;
-  const CartaoPrazos(this.prazos, {super.key, required this.aoAbrir});
-
-  @override
-  Widget build(BuildContext context) => Cartao(
-    recuo: const EdgeInsets.all(12),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Padding(
-          padding: EdgeInsets.only(left: 8),
-          child: CabecalhoDeSecao('Trocas e garantias'),
-        ),
-        for (final p in prazos)
-          LinhaDeItem(
-            icone: IconeRedondo(
-              p.troca
-                  ? Icons.assignment_return_rounded
-                  : Icons.verified_rounded,
-            ),
-            titulo: p.t.descricao,
-            detalhe: descreverPrazo(p),
-            corDoDetalhe: p.troca && p.dias <= 2
-                ? Cores.de(context).gasto
-                : null,
-            valor: formatarDinheiro(p.t.centavos * (p.t.parcela?.total ?? 1)),
-            aoTocar: () => aoAbrir(p.t),
-          ),
-      ],
-    ),
-  );
 }
 
 // "Em março acaba o sofá e sobram R$ 180 por mês."
@@ -569,13 +504,15 @@ class CartaoLiberdade extends StatelessWidget {
 
 // "Quanto tempo eu aguento" se a renda parar.
 class CartaoAguenta extends StatelessWidget {
+  final Carteira carteira;
   final Simulador simulador;
-  const CartaoAguenta(this.simulador, {super.key});
+  const CartaoAguenta(this.carteira, this.simulador, {super.key});
 
   @override
   Widget build(BuildContext context) {
     final cores = Cores.de(context);
     final (:meses, :porMes) = simulador.aguenta;
+    final falta = simulador.falta;
     final guardado = simulador.metas.fold(0, (s, m) => s + m.guardado);
     return Cartao(
       recuo: const EdgeInsets.all(12),
@@ -586,14 +523,18 @@ class CartaoAguenta extends StatelessWidget {
           children: [
             const CabecalhoDeSecao('E se a renda parar?'),
             Text(
-              porMes == 0
-                  ? 'Ainda não sei quanto você gasta num mês. Cadastre as contas fixas ou espere um mês completo.'
+              falta != null
+                  ? 'Ainda não sei dizer. ${explicarFalta(falta)}'
                   : descreverMeses(meses),
-              style: porMes == 0
+              style: falta != null
                   ? _texto(context)
                   : letra(context, 24, peso: 800),
             ),
-            if (porMes > 0) ...[
+            if (falta != null) ...[
+              const SizedBox(height: 12),
+              BotaoDoQueFalta(carteira, falta),
+              const SizedBox(height: 8),
+            ] else ...[
               const SizedBox(height: 12),
               Progresso(
                 min(1, meses / 6),

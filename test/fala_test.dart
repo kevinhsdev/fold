@@ -1,5 +1,6 @@
 // O que se fala, o que se pergunta e o que a câmera lê na etiqueta.
 
+import 'package:controle_gastos/extrato.dart' show lerFrase;
 import 'package:controle_gastos/fala.dart';
 import 'package:controle_gastos/planejamento.dart';
 import 'package:controle_gastos/simulador.dart';
@@ -58,6 +59,99 @@ void main() {
       ('cinquenta centavos', '0,50'),
     ]) {
       expect(trocarNumeros(dito), escrito);
+    }
+  });
+
+  // O reconhecimento de voz escreve "2 mil" ou "dois mil" conforme o aparelho.
+  test('mil: número e palavra são uma coisa só', () {
+    final deu = <String, String>{}, certo = <String, String>{};
+    for (final (dito, centavos) in [
+      ('2 mil', 200000),
+      ('R\$ 2 mil', 200000),
+      ('R\$2 mil', 200000),
+      ('2mil', 200000),
+      ('1 mil', 100000),
+      ('1,5 mil', 150000),
+      ('1.5 mil', 150000),
+      ('2,25 mil', 225000),
+      ('2 mil reais', 200000),
+      ('2 mil e 500', 250000),
+      ('2 mil 500', 250000),
+      ('2 mil e quinhentos', 250000),
+      ('2 mil quinhentos e trinta', 253000),
+      ('2 mil e 50', 205000),
+      ('12 mil e trezentos', 1230000),
+      ('dois mil e 500', 250000),
+      ('mil e 500', 150000),
+      ('mil duzentos e 50', 125000),
+      ('duzentos e 50', 25000),
+      ('100 e 20', 12000),
+      ('mil', 100000),
+      ('mil reais', 100000),
+      ('mil e duzentos', 120000),
+      ('dois mil', 200000),
+      ('dois mil trezentos e quarenta e cinco', 234500),
+      ('cem mil', 10000000),
+      ('100 mil', 10000000),
+      ('cento e vinte mil', 12000000),
+      ('vinte e cinco e noventa', 2590),
+      ('25 e noventa', 2590),
+      ('25 e 90', 2590),
+      ('vinte e cinco e noventa centavos', 2590),
+      ('trinta e cinquenta', 3050),
+      ('dois e cinquenta', 250),
+      ('mil duzentos e trinta e noventa', 123090),
+      ('2 mil e 50 centavos', 200050),
+      ('dois mil e cinquenta centavos', 200050),
+      ('2 mil reais e 50 centavos', 200050),
+      ('vinte e cinco reais e noventa', 2590),
+      ('vinte e cinco', 2500),
+      ('cento e vinte e cinco', 12500),
+      ('32,50', 3250),
+      ('2.500', 250000),
+      ('2500 reais', 250000),
+    ]) {
+      for (final frase in ['gastei $dito no mercado', 'mercado $dito']) {
+        final p = dizer(frase) as Lancar;
+        final f = p.frase;
+        deu[frase] = '${f.descricao} ${f.centavos} ${f.vezes}';
+        certo[frase] = 'Mercado $centavos 1';
+      }
+    }
+    deu.removeWhere((k, v) => certo[k] == v);
+    certo.removeWhere((k, _) => !deu.containsKey(k));
+    expect(deu, certo);
+  });
+
+  test('mil com parcelas, e o que não é dinheiro', () {
+    for (final (dito, nome, centavos, vezes) in [
+      ('comprei um sofá em 3x de 2 mil', 'Sofá', 600000, 3),
+      ('comprei um sofá em 3 vezes de 2 mil', 'Sofá', 600000, 3),
+      ('comprei um sofá em três vezes de dois mil', 'Sofá', 600000, 3),
+      ('comprei um sofá em 10x de mil e duzentos', 'Sofá', 1200000, 10),
+      ('comprei um sofá de 2 mil em 10 vezes', 'Sofá', 200000, 10),
+      ('comprei um sofá de 2 mil 10 vezes', 'Sofá', 200000, 10),
+      ('comprei um sofá de 2 mil e 500 em 5x', 'Sofá', 250000, 5),
+    ]) {
+      final f = (dizer(dito) as Lancar).frase;
+      expect((f.descricao, f.centavos, f.vezes), (nome, centavos, vezes));
+    }
+    expect(trocarNumeros('comi mil folhas por 12'), 'comi mil folhas por 12');
+    expect(trocarNumeros('entre 20 e 30'), 'entre 20 e 30');
+    final p = dizer('posso comprar uma moto de 12 mil?') as Comprar;
+    expect(p.centavos, 1200000);
+  });
+
+  test('digitar "2 mil" também vale', () {
+    for (final (texto, nome, centavos, vezes) in [
+      ('aluguel 2 mil', 'Aluguel', 200000, 1),
+      ('aluguel 1,5 mil', 'Aluguel', 150000, 1),
+      ('aluguel 2 mil e 500', 'Aluguel', 250000, 1),
+      ('sofá 3x de 2 mil', 'Sofá', 600000, 3),
+      ('sofá 3x de 100', 'Sofá', 30000, 3),
+    ]) {
+      final f = lerFrase(texto, hoje)!;
+      expect((f.descricao, f.centavos, f.vezes), (nome, centavos, vezes));
     }
   });
 

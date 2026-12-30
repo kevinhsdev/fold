@@ -7,7 +7,9 @@ description: App simples para controlar gastos e entradas de dinheiro.
 # Impede publicar sem querer no pub.dev (repositório público de pacotes).
 publish_to: 'none'
 # Versão do app: 3.0.0 é a versão "visível", +3 é o número do build.
-version: 3.2.0+5
+# O número depois do + nunca pode diminuir: o APK 3.2 saiu separado por
+# processador, e o Flutter somou 2000 ao dele (2005).
+version: 3.3.0+2006
 
 # Versões do Dart aceitas pelo projeto (3.10 ou mais novo).
 environment:
@@ -48,6 +50,7 @@ flutter:
   assets:
     - assets/icone.png
     - assets/marcas/
+    - docs/PRIVACIDADE.md # a política, que abre dentro do app
   # Fonte Manrope (licença livre OFL, ver assets/fonts/OFL.txt).
   # Cada arquivo é um "peso" (grossura) da letra.
   fonts:

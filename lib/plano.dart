@@ -10,6 +10,7 @@
 import 'dart:convert';
 import 'bancos.dart';
 import 'extrato.dart';
+import 'organizar.dart';
 import 'planejamento.dart';
 import 'planilha.dart';
 import 'transacao.dart';
@@ -23,7 +24,32 @@ class Plano {
   // Os nomes das linhas da planilha: trazer de novo troca o que veio antes,
   // em vez de somar por cima.
   final Set<String> nomes;
-  Plano(this.cartoes, this.lancamentos, this.faturas, this.nomes);
+  // Os códigos que este arquivo gera quando entra como extrato, aba por aba.
+  final Set<String> comoExtrato;
+  // Na planilha, o mês atual é plano: ninguém disse que já foi pago. O arquivo
+  // .json do Fold traz lançamentos de verdade, e só o futuro está em aberto.
+  final bool daPlanilha;
+  Plano(
+    this.cartoes,
+    this.lancamentos,
+    this.faturas,
+    this.nomes, {
+    this.comoExtrato = const {},
+    this.daPlanilha = false,
+  });
+
+  // As linhas, cada uma com os seus meses.
+  late final List<ContaLida> contas = juntarContas(lancamentos);
+  // Os códigos que as contas desta planilha podem ter.
+  late final Set<String> raizes = {
+    for (final c in contas) raizDe(c.codigo),
+    for (final nome in nomes)
+      for (final entrada in [true, false])
+        for (var n = 1; n <= 4; n++) raizDe(codigoDaConta(nome, entrada, n)),
+  };
+  bool preparado = false; // já foi comparada com o que está em Contas
+  bool aberto(Transacao t, DateTime hoje) =>
+      daPlanilha ? !mesDe(t.data).isBefore(mesDe(hoje)) : podeAgendar(t, hoje);
 
   late final List<DateTime> meses = {
     for (final t in lancamentos)
@@ -70,14 +96,38 @@ class Plano {
     );
   }
 
-  // Esta linha da carteira veio desta planilha? Tudo o que é importado tem
-  // código da versão 5, então o que a pessoa digitou nunca entra aqui.
-  bool trouxe(Transacao t) =>
-      t.codigo[14] == '5' && nomes.contains(simplificar(t.descricao));
+  // Esta linha da carteira veio desta planilha? O nome igual não basta: a
+  // "Conta de luz" do extrato do banco também tem código da versão 5. O código
+  // sai do nome e do mês, então dá para refazer a conta e conferir.
+  bool trouxe(Transacao t) {
+    if (t.codigo[14] != '5') return false;
+    if (comoExtrato.contains(t.codigo)) return true;
+    if (!nomes.contains(simplificar(t.descricao))) return false;
+    final mes = mesDe(t.data);
+    if (t.cartao case final cartao?) {
+      // A fatura vence no mês da compra ou em um dos dois seguintes.
+      for (var i = 0; i <= 2; i++) {
+        final vence = DateTime(mes.year, mes.month + i);
+        if (t.codigo == codigoDaFatura(cartao, vence)) return true;
+      }
+    }
+    return veioDaPlanilha(t);
+  }
 }
 
+// Uma linha de planilha do ano, desta vez ou de outra.
+bool veioDaPlanilha(Transacao t) => [
+  for (var n = 1; n <= 12; n++) n,
+].any((n) => t.codigo == _codigoDaLinha(t.descricao, mesDe(t.data), n));
+
+String codigoDaFatura(String cartao, DateTime mes) =>
+    codigoDe('fatura|$cartao|${diaIso(mes)}');
+String _codigoDaLinha(String nome, DateTime mes, int n) =>
+    codigoDe('plano|$nome|${diaIso(mes)}|$n');
+
 // Null quando o arquivo não é uma planilha com cartões, nem um .json do Fold.
-Plano? lerPlano(List<int> bytes, DateTime hoje) {
+// Com [aba], lê aquela aba de um mês por coluna mesmo que não haja cartão.
+Plano? lerPlano(List<int> bytes, DateTime hoje, {String? aba}) {
   if (bytes.isNotEmpty && bytes.first == 0x7b) {
     try {
       final mapa = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
@@ -87,10 +137,15 @@ Plano? lerPlano(List<int> bytes, DateTime hoje) {
     }
   }
   final abas = abrirPlanilha(bytes);
-  for (final tabela in abas.values) {
+  for (final MapEntry(key: nome, value: tabela) in abas.entries) {
+    if (aba != null && (aba != nome || !ehPorMes(tabela))) continue;
     final linhas = linhasPorMes(tabela, hoje);
-    if (linhas.any((l) => _ehCartao(l) && l.valor > 0)) {
-      return _montar(linhas, abas);
+    if (aba != null || linhas.any((l) => _ehCartao(l) && l.valor > 0)) {
+      return _montar(linhas, abas, {
+        for (final a in lerPlanilha(bytes, hoje))
+          if (aba == null || a.nome == aba)
+            for (final l in a.extrato.linhas) l.codigo,
+      });
     }
   }
   return null;
@@ -99,7 +154,11 @@ Plano? lerPlano(List<int> bytes, DateTime hoje) {
 bool _ehCartao(Linha l) =>
     RegExp(r'\bcart(ao|oes)\b').hasMatch(simplificar(l.tipo)) && !ehConta(l);
 
-Plano _montar(List<Linha> linhas, Map<String, Tabela> abas) {
+Plano _montar(
+  List<Linha> linhas,
+  Map<String, Tabela> abas,
+  Set<String> comoExtrato,
+) {
   final cartoes = <String, CartaoDeCredito>{};
   final lancamentos = <Transacao>[];
   final faturas = <TotalDaFatura>[];
@@ -118,11 +177,11 @@ Plano _montar(List<Linha> linhas, Map<String, Tabela> abas) {
     }
     final entrou = ehEntrada(l);
     // Duas linhas "Outras entradas" no mesmo mês são duas.
-    final chave = 'plano|$nome|${diaIso(mes)}';
+    final chave = '$nome|${diaIso(mes)}';
     final n = vezes[chave] = (vezes[chave] ?? 0) + 1;
     lancamentos.add(
       Transacao(
-        codigo: codigoDe('$chave|$n'),
+        codigo: _codigoDaLinha(nome, mes, n),
         descricao: nome,
         centavos: l.valor.abs(),
         ehEntrada: entrou,
@@ -133,7 +192,14 @@ Plano _montar(List<Linha> linhas, Map<String, Tabela> abas) {
       ),
     );
   }
-  return Plano(cartoes.values.toList(), lancamentos, faturas, nomes);
+  return Plano(
+    cartoes.values.toList(),
+    lancamentos,
+    faturas,
+    nomes,
+    comoExtrato: comoExtrato,
+    daPlanilha: true,
+  );
 }
 
 String nomeDaFatura(DateTime mes) => 'Fatura de ${nomeDoMes(mes)}';
@@ -165,12 +231,11 @@ CartaoDeCredito _cartao(String nome, int vencimento, Map<String, Tabela> abas) {
       .firstOrNull;
   return CartaoDeCredito(
     codigo: codigoDe('cartao|${simplificar(nome)}'),
-    nome: nome,
+    nome: nome.length > 40 ? nome.substring(0, 40).trim() : nome,
     banco: banco?.key,
     bandeira: banco?.value.bandeira,
-    // A planilha só diz quando vence. O comum é fechar uma semana antes; dá
-    // para acertar no cartão.
-    fechamento: (vencimento - 8) % 30 + 1,
+    // A planilha só diz quando vence; dá para acertar no cartão.
+    fechamento: fechamentoSugerido(vencimento),
     vencimento: vencimento,
     limite: limite,
     pagas: pagas,

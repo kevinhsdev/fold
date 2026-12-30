@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'componentes.dart';
 import 'conta.dart';
+import 'transacao.dart' show relogio;
+import 'folha_privacidade.dart';
 import 'tema.dart';
 
 // Ícone e frase de cada estado, usados aqui e no botão do Início.
@@ -27,17 +29,27 @@ import 'tema.dart';
     Icons.lock_rounded,
     'Entre de novo para continuar',
   ),
+  EstadoDaConta.recusado => (
+    Icons.error_rounded,
+    'Nem tudo coube na sua conta',
+  ),
+  EstadoDaConta.perguntar => (
+    Icons.help_rounded,
+    'Sua conta voltou sem parte dos dados',
+  ),
 };
 
 class FolhaConta extends StatelessWidget {
   final Conta conta;
   final String nome; // já respondido no primeiro acesso
   final bool jaTenho;
+  final VoidCallback? aoVerCopia; // guardar ou trazer um arquivo com tudo
   const FolhaConta(
     this.conta, {
     super.key,
     this.nome = '',
     this.jaTenho = false,
+    this.aoVerCopia,
   });
 
   @override
@@ -65,6 +77,14 @@ class FolhaConta extends StatelessWidget {
                 if (!conta.conectada || conta.estado == EstadoDaConta.expirada)
                   _Formulario(conta, nome: nome, jaTenho: jaTenho),
                 if (conta.conectada) _Sair(conta),
+                if (aoVerCopia case final ver?)
+                  _BotaoDeTexto(
+                    'Cópia de segurança',
+                    aoTocar: () {
+                      Navigator.pop(context);
+                      ver();
+                    },
+                  ),
               ],
             ),
           ),
@@ -92,6 +112,7 @@ class _FormularioState extends State<_Formulario> {
   late bool _nova = !widget.conta.conectada && !widget.jaTenho;
   // Esqueceu a senha: primeiro pede o código, depois escolhe a nova.
   bool _esqueceu = false, _codigoEnviado = false;
+  bool _semEmail = false; // esqueceu, e o servidor ainda não manda e-mail
   bool _mostrar = false, _ocupado = false, _demorando = false;
   String? _erro;
 
@@ -153,6 +174,12 @@ class _FormularioState extends State<_Formulario> {
       if (pedindo && erro == null) _codigoEnviado = true;
     });
   }
+
+  Widget _apoio(String texto) => Text(
+    texto,
+    textAlign: TextAlign.center,
+    style: letra(context, 14, peso: 500, suave: true).copyWith(height: 1.45),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -316,7 +343,31 @@ class _FormularioState extends State<_Formulario> {
             aoTocar: _enviar,
             ocupado: _ocupado,
           ),
-          if (!_nova)
+          if (_nova) ...[
+            if (!widget.conta.mandaEmail) ...[
+              const SizedBox(height: 10),
+              _apoio(
+                'Guarde bem a senha. Ainda não dá para trocar por e-mail.',
+              ),
+            ],
+            _BotaoDeTexto(
+              nomeDaPrivacidade,
+              aoTocar: () =>
+                  subirPorCima<void>(context, const FolhaPrivacidade()),
+            ),
+          ] else if (!widget.conta.mandaEmail) ...[
+            _BotaoDeTexto(
+              'Não lembro a senha',
+              aoTocar: () => setState(() => _semEmail = !_semEmail),
+            ),
+            if (_semEmail)
+              Semantics(
+                liveRegion: true,
+                child: _apoio(
+                  'Ainda não dá para trocar a senha por e-mail. Veja se o celular ou o navegador guardou a senha. ${renovar ? 'Seus lançamentos continuam aqui, mas param de ir para a conta. Antes de sair dela, guarde uma cópia em Ajustes, Cópia de segurança.' : 'Se outro aparelho seu ainda tem o Fold aberto, guarde uma cópia por lá, em Ajustes, Cópia de segurança. Com ela você traz tudo para cá.'}',
+                ),
+              ),
+          ] else
             _BotaoDeTexto(
               _esqueceu ? 'Voltar' : 'Esqueci a senha',
               aoTocar: () => setState(() {
@@ -346,7 +397,10 @@ class _Conectada extends StatelessWidget {
         conta.estado == EstadoDaConta.comErro;
     final cor = switch (conta.estado) {
       EstadoDaConta.emDia => cores.entrada,
-      EstadoDaConta.comErro || EstadoDaConta.expirada => cores.gasto,
+      EstadoDaConta.comErro ||
+      EstadoDaConta.expirada ||
+      EstadoDaConta.recusado ||
+      EstadoDaConta.perguntar => cores.gasto,
       _ => cores.tintaSuave,
     };
     return Column(
@@ -378,7 +432,10 @@ class _Conectada extends StatelessWidget {
         Semantics(
           liveRegion: true,
           child: Text(
-            parado && faltam > 0
+            conta.estado == EstadoDaConta.emDia &&
+                    conta.carteira.saldosEmDuvida(relogio()).isNotEmpty
+                ? 'Falta dizer, no Início, quanto você tem hoje. O saldo daqui e o da conta são diferentes.'
+                : parado && faltam > 0
                 ? '$frase.\n${faltam == 1 ? 'Falta enviar 1 mudança' : 'Faltam enviar $faltam mudanças'}.'
                 : '$frase.',
             textAlign: TextAlign.center,
@@ -390,14 +447,56 @@ class _Conectada extends StatelessWidget {
             ),
           ),
         ),
+        for (final r in conta.carteira.recusados.take(5)) ...[
+          const SizedBox(height: 8),
+          Text(
+            'O servidor não aceitou "${r.nome}". ${r.motivo} Ele está salvo só neste aparelho. Corrija e ele sobe sozinho.',
+            textAlign: TextAlign.center,
+            style: letra(context, 14, cor: cores.gasto).copyWith(height: 1.45),
+          ),
+        ],
         const SizedBox(height: 20),
-        if (conta.estado != EstadoDaConta.expirada)
+        if (conta.estado == EstadoDaConta.perguntar)
+          PerguntaDaConta(conta)
+        else if (conta.estado != EstadoDaConta.expirada)
           BotaoPrincipal(
             'Sincronizar agora',
             aoTocar: conta.sincronizar,
             ocupado: conta.estado == EstadoDaConta.enviando,
             discreto: !parado,
           ),
+      ],
+    );
+  }
+}
+
+// O servidor respondeu sem coisas que este aparelho tem. Pode ser certo (ela
+// apagou no outro) ou não (o servidor perdeu): só ela sabe.
+class PerguntaDaConta extends StatelessWidget {
+  final Conta conta;
+  const PerguntaDaConta(this.conta, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final n = conta.somem;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          '${n == 1 ? '1 item deste aparelho não está' : '$n itens deste aparelho não estão'} na sua conta. Se você não apagou em outro aparelho, mantenha. Nada mudou aqui ainda.',
+          style: letra(context, 14, suave: true).copyWith(height: 1.45),
+        ),
+        const SizedBox(height: 14),
+        BotaoPrincipal(
+          'Manter o que está aqui',
+          aoTocar: () => conta.responder(manter: true),
+        ),
+        const SizedBox(height: 8),
+        BotaoPrincipal(
+          'Eu apaguei, pode tirar',
+          discreto: true,
+          aoTocar: () => conta.responder(manter: false),
+        ),
       ],
     );
   }
@@ -443,7 +542,9 @@ class _SairState extends State<_Sair> {
   @override
   Widget build(BuildContext context) {
     final cores = Cores.de(context);
-    final perderia = _perderia && widget.conta.carteira.pendentes > 0;
+    final perderia =
+        _perderia &&
+        (widget.conta.carteira.pendentes > 0 || widget.conta.somem > 0);
     final texto = perderia ? 'Sair e perder o que falta' : 'Sair da conta';
     return Column(
       children: [

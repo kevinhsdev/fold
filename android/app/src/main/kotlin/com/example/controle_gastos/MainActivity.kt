@@ -41,6 +41,16 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        codigo: Int,
+        permissoes: Array<String>,
+        respostas: IntArray,
+    ) {
+        if (!aparelho.respondeu(codigo)) {
+            super.onRequestPermissionsResult(codigo, permissoes, respostas)
+        }
+    }
+
     // Tocou no widget com o app já aberto: guarda o atalho para o Dart pegar.
     override fun onNewIntent(pedido: Intent) {
         super.onNewIntent(pedido)

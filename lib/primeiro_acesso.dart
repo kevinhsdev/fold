@@ -12,8 +12,7 @@ import 'conta.dart';
 import 'folha_cartao.dart';
 import 'folha_conta.dart';
 import 'folha_fixa.dart';
-import 'folha_simulador.dart' show FolhaSaldo;
-import 'simulador.dart' show nomeDoAcerto;
+import 'folha_simulador.dart' show FolhaGasto, FolhaSaldo;
 import 'tema.dart';
 import 'transacao.dart';
 
@@ -25,6 +24,7 @@ enum _Etapa {
   importar,
   saldo,
   salario,
+  gasto,
   conta,
   fim,
 }
@@ -47,10 +47,12 @@ class PrimeiroAcesso extends StatefulWidget {
 }
 
 class _PrimeiroAcessoState extends State<PrimeiroAcesso> {
-  final _nome = TextEditingController();
-  final _negocio = TextEditingController(text: 'Consultório');
-  bool _separa = false, _voltando = false;
-  int _n = 0;
+  // Fechou o app no meio? Volta na mesma pergunta, com o que já respondeu.
+  late final _nome = TextEditingController(text: _carteira.nomeDaPessoa);
+  late final _negocio = TextEditingController(text: _carteira.nomeDoTrabalho);
+  late bool _separa = _carteira.temTrabalho;
+  bool _voltando = false;
+  late int _n = _carteira.etapa.clamp(0, _etapas.length - 1);
 
   Carteira get _carteira => widget.carteira;
   late final _etapas = [
@@ -72,6 +74,7 @@ class _PrimeiroAcessoState extends State<PrimeiroAcesso> {
       _voltando = passo < 0;
       _n = (_n + passo).clamp(0, _etapas.length - 1);
     });
+    _carteira.lembrarInicio(_n, _nome.text.trim());
   }
 
   void _seguir() {
@@ -387,9 +390,7 @@ class _PrimeiroAcessoState extends State<PrimeiroAcesso> {
           ),
         );
       case _Etapa.saldo:
-        final informou = _carteira.todas.any(
-          (t) => t.descricao == nomeDoAcerto,
-        );
+        final informou = _carteira.saldosInformados.contains(Lado.pessoal);
         return _molde(
           cena: cenaDoSaldo(),
           titulo: 'Quanto você tem hoje?',
@@ -400,7 +401,7 @@ class _PrimeiroAcessoState extends State<PrimeiroAcesso> {
                   formatarDinheiro(
                     _carteira
                         .panorama(
-                          DateTime.now(),
+                          relogio(),
                           _carteira.temTrabalho ? Lado.pessoal : Lado.tudo,
                         )
                         .saldoHoje,
@@ -442,6 +443,21 @@ class _PrimeiroAcessoState extends State<PrimeiroAcesso> {
             entradas.isNotEmpty,
           ),
         );
+      case _Etapa.gasto:
+        final gasto = _carteira.gastoPorMes;
+        return _molde(
+          cena: cenaDoGasto(gasto != null),
+          titulo: 'Quanto você gasta por mês, mais ou menos?',
+          texto: 'Mercado, transporte, lazer. Sem contar as contas fixas.',
+          resposta: gasto == null
+              ? null
+              : _feito('${formatarDinheiro(gasto)} por mês'),
+          botoes: _responder(
+            gasto == null ? 'Informar o gasto' : 'Corrigir o valor',
+            () => subirPorCima<void>(context, FolhaGasto(_carteira)),
+            gasto != null,
+          ),
+        );
       case _Etapa.conta:
         final conectada = widget.conta.conectada;
         return _molde(
@@ -458,8 +474,7 @@ class _PrimeiroAcessoState extends State<PrimeiroAcesso> {
         return _molde(
           cena: cenaDoFim(),
           titulo: nome.isEmpty ? 'Tudo pronto' : 'Tudo pronto, $nome',
-          texto:
-              'Em três minutos você lança um gasto de exemplo e aprende a ler o seu mês.',
+          texto: 'Em um minuto você anota um gasto de exemplo e já sabe usar.',
           botoes: [
             BotaoPrincipal(
               'Mostrar como usar',

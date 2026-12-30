@@ -9,6 +9,7 @@ import 'package:controle_gastos/tela_analise.dart';
 import 'package:controle_gastos/pilha_de_cartoes.dart';
 import 'package:controle_gastos/tela_contas.dart';
 import 'package:controle_gastos/tela_inicio.dart';
+import 'package:controle_gastos/transacao.dart' show relogio;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -31,15 +32,25 @@ Future<void> abrir(
   http.Client? cliente,
   String? extrato,
   List<int>? arquivo,
+  bool mandaEmail = true,
 }) async {
   t.view.physicalSize = tela;
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
+  // Um aparelho que responde, mas sem cofre: a chave fica nas preferências.
+  final canais = t.binding.defaultBinaryMessenger;
+  if (canais.checkMockMessageHandler('fold/aparelho', null)) {
+    canais.setMockMethodCallHandler(
+      const MethodChannel('fold/aparelho'),
+      (_) async => null,
+    );
+  }
   SharedPreferences.setMockInitialValues({'apresentado': true, ...salvo});
   await t.pumpWidget(
     MeuApp(
       api: cliente == null ? '' : 'http://teste',
       cliente: cliente,
+      mandaEmail: mandaEmail,
       escolherArquivo: () async => arquivo ?? utf8.encode(extrato!),
     ),
   );
@@ -82,6 +93,24 @@ Future<void> rolarAte(WidgetTester t, Finder alvo, {double passo = 300}) async {
         .first,
   );
   await t.pumpAndSettle();
+}
+
+// Conta, importar, cópia e ajuda moram dentro de Ajustes.
+Future<void> ajuste(WidgetTester t, String rotulo) async {
+  await tocar(t, botao('Ajustes'));
+  await tocar(t, botao(rotulo));
+}
+
+Finder linhaQue(String comeco) =>
+    find.byWidgetPredicate((w) => w is Toque && w.rotulo.startsWith(comeco));
+
+// "Contas fixas" abre ali mesmo, e o botão de criar está dentro.
+Future<void> novaFixa(WidgetTester t) async {
+  await rolarAte(t, linhaQue('Contas fixas'));
+  if (botao('Nova conta fixa').evaluate().isEmpty) {
+    await tocar(t, linhaQue('Contas fixas'));
+  }
+  await tocar(t, botao('Nova conta fixa'));
 }
 
 Future<void> digitar(WidgetTester t, String teclas) async {
@@ -182,7 +211,7 @@ void main() {
       expect(find.text('Escolha uma opção para salvar'), findsOneWidget);
       await tocar(t, botao('Dinheiro ou Pix'));
       await tocar(t, botao('Salvar'));
-      expect((await salvos()).single, containsPair('descricao', 'Salário'));
+      expect((await salvos()).single, containsPair('descricao', 'Outros'));
     },
   );
 
@@ -219,9 +248,9 @@ void main() {
       DateTime(data.year, data.month, data.day),
       DateTime(agora.year, agora.month - 1, 3),
     );
-    await achar(t, item('Alimentação'));
+    await achar(t, item('Outros'));
     expect(
-      valorDe('Alimentação', '− R\$ 0,07'),
+      valorDe('Outros', '− R\$ 0,07'),
       findsOneWidget,
     ); // a tela foi para esse mês
   });
@@ -252,10 +281,12 @@ void main() {
   testWidgets('dados ilegíveis não travam o app nem se perdem', (t) async {
     await abrir(t, salvo: {'transacoes': '{quebrado'});
     expect(find.text('Para onde vai o seu dinheiro?'), findsOneWidget);
-    expect(
-      (await SharedPreferences.getInstance()).getString('transacoes_ilegivel'),
-      '{quebrado',
-    );
+    final guardados = (await SharedPreferences.getInstance()).getStringList(
+      'ilegiveis',
+    )!;
+    expect(guardados.single, contains('{quebrado'));
+    await achar(t, find.text('Parte dos seus dados não abriu'));
+    expect(find.text('Parte dos seus dados não abriu'), findsOneWidget);
   });
 
   // Em várias telas, com exemplos, sem nenhum texto estourando.
@@ -319,7 +350,9 @@ void main() {
       t.platformDispatcher.platformBrightnessTestValue = escuro
           ? Brightness.dark
           : Brightness.light;
-      await abrir(t);
+      // Alta o bastante para conferir o Início inteiro, sem texto pela
+      // metade debaixo da barra.
+      await abrir(t, tela: const Size(390, 2600));
       expect(find.byType(Casca), findsOneWidget);
       await tocar(t, botao('Ver com exemplos'));
       await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
@@ -354,7 +387,7 @@ void main() {
     expect(valorDe('Fone', '− R\$ 33,34'), findsOneWidget);
     await tocar(t, botao('Próximo mês'));
     await achar(t, item('Fone'));
-    expect(valorDe('Fone', 'Alimentação · 2 de 3'), findsOneWidget);
+    expect(valorDe('Fone', 'Outros · 2 de 3'), findsOneWidget);
     await tocar(t, item('Fone'));
     await tocar(t, botao('Apagar lançamento'));
     expect(await salvos(), isEmpty);
@@ -391,7 +424,7 @@ void main() {
   ) async {
     await abrir(t);
     await tocar(t, botao('Contas'));
-    await tocar(t, botao('Nova conta fixa'));
+    await novaFixa(t);
     await digitar(t, '9900');
     await t.enterText(find.byType(EditableText), 'Internet');
     await semCartao(t);
@@ -420,6 +453,7 @@ void main() {
     await tocar(t, botao('Novo cartão'));
     await tocar(t, botao('Nubank'));
     expect(botao('Bandeira: Mastercard'), findsOneWidget);
+    await tocar(t, botao('10')); // que dia vence
     await digitar(t, '100000');
     await t.enterText(find.byType(EditableText), 'Roxinho');
     await tocar(t, botao('Salvar'));
@@ -521,15 +555,15 @@ void main() {
           'Data,Valor,Identificador,Descrição\n'
           '$dia,-27.90,a1,Uber Trip\n$dia,-45.00,a2,Farmácia Central\n',
     );
-    await tocar(t, botao('Importar extrato ou planilha'));
-    await tocar(t, botao('Extrato do banco'));
+    await ajuste(t, 'Importar extrato ou planilha');
+    await tocar(t, botao('Escolher arquivo'));
     expect(find.text('2 lançamentos novos'), findsOneWidget);
     await tocar(t, botao('Deixar de fora Farmácia Central'));
     await tocar(t, botao('Importar'));
     expect((await salvos()).single['categoria'], 'Transporte');
     expect(find.text('1 lançamento importado'), findsOneWidget);
-    await tocar(t, botao('Importar extrato ou planilha'));
-    await tocar(t, botao('Extrato do banco'));
+    await ajuste(t, 'Importar extrato ou planilha');
+    await tocar(t, botao('Escolher arquivo'));
     expect(find.text('1 lançamento novo · 1 já estavam aqui'), findsOneWidget);
   });
 
@@ -545,8 +579,14 @@ void main() {
         await tocar(t, botao('Ver com exemplos'));
         for (final aba in ['Cartões', 'Contas', 'Metas']) {
           await tocar(t, botao(aba));
+          // A aba inteira de uma vez: na beira de baixo o texto passa por
+          // trás da barra e a conta do contraste mediria a barra.
+          t.view.physicalSize = Size(tela.width, 2600);
+          await t.pumpAndSettle();
           await expectLater(t, meetsGuideline(textContrastGuideline));
           await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
+          t.view.physicalSize = tela;
+          await t.pumpAndSettle();
         }
         await tocar(t, botao('Cartões'));
         await tocar(t, botao('Novo cartão'));
@@ -555,6 +595,10 @@ void main() {
         await tocar(t, botao('Fechar').first);
         await tocar(t, botao('Contas'));
         for (final folha in [item('Ana'), botao('Nova conta fixa')]) {
+          if (folha.evaluate().isEmpty) {
+            await rolarAte(t, linhaQue('Contas fixas'));
+            await tocar(t, linhaQue('Contas fixas'));
+          }
           await t.scrollUntilVisible(
             folha,
             150,
@@ -585,10 +629,10 @@ void main() {
         rotas.add(p.url.path);
         return p.url.path == '/autenticacao/senha/codigo'
             ? http.Response('', 204)
-            : http.Response('{"token": "abc"}', 200);
+            : http.Response('{"token": "abc", "lancamentos": []}', 200);
       }),
     );
-    await tocar(t, botao('Entrar ou criar conta'));
+    await ajuste(t, 'Entrar ou criar conta');
     await tocar(t, botao('Já tenho'));
     await t.enterText(find.byType(EditableText).first, 'kevin@teste.com');
     await tocar(t, botao('Esqueci a senha'));
@@ -606,6 +650,8 @@ void main() {
 
   testWidgets('sem endereço da API, o app não oferece conta', (t) async {
     await abrir(t);
+    await tocar(t, botao('Ajustes'));
+    expect(botao('Importar extrato ou planilha'), findsOneWidget);
     expect(botao('Entrar ou criar conta'), findsNothing);
   });
 
@@ -621,7 +667,7 @@ void main() {
         ),
       );
       await abrir(t, tela: tela, cliente: cliente);
-      await tocar(t, botao('Entrar ou criar conta'));
+      await ajuste(t, 'Entrar ou criar conta');
       await tocar(t, botao('Criar minha conta'));
       expect(find.text('Diga como quer ser chamado(a).'), findsOneWidget);
       await t.enterText(find.byType(EditableText).at(0), 'Kevin');
@@ -634,6 +680,7 @@ void main() {
       await expectLater(t, meetsGuideline(textContrastGuideline));
       await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
       await tocar(t, botao('Sair da conta'));
+      await tocar(t, botao('Ajustes'));
       expect(botao('Entrar ou criar conta'), findsOneWidget);
       expect(t.takeException(), isNull);
       leitor.dispose();
@@ -692,9 +739,18 @@ void main() {
     await abrir(t);
     await tocar(t, botao('Ver com exemplos'));
     await tocar(t, botao('Contas'));
+    await rolarAte(t, linhaQue('Assinaturas'));
+    await tocar(t, linhaQue('Assinaturas'));
     await rolarAte(t, find.textContaining(r'Subiu R$ 3,10'));
     await tocar(t, find.textContaining(r'Subiu R$ 3,10'));
-    expect(find.text(r'R$ 336,00'), findsOneWidget);
+    // Na folha; a linha de trás mostra o mesmo total.
+    expect(
+      find.descendant(
+        of: find.byType(Folha),
+        matching: find.text(r'R$ 336,00'),
+      ),
+      findsOneWidget,
+    );
     await tocar(t, botao('Não é assinatura'));
     expect(find.textContaining(r'Subiu R$ 3,10'), findsNothing);
   });
@@ -705,6 +761,11 @@ void main() {
     await tocar(t, botao('Informar quanto você tem no banco'));
     await digitar(t, '99900');
     await tocar(t, botao('Acertar saldo'));
+    // Só o saldo não basta: falta saber quanto a pessoa gasta por mês.
+    expect(find.text('Livre para gastar hoje'), findsNothing);
+    await tocar(t, botao('Informar quanto gasto por mês'));
+    await digitar(t, '30000');
+    await tocar(t, botao('Salvar'));
     expect(find.text('Livre para gastar hoje'), findsOneWidget);
     expect(find.text('Saldo total  R\$ 999,00'), findsOneWidget);
     // Mudou de ideia: acerta de novo, sem criar outro lançamento.
@@ -761,14 +822,22 @@ void main() {
   });
 
   testWidgets('importar planilha: escolher a aba e lançar', (t) async {
+    relogio = () => DateTime(2026, 12, 26, 10);
+    addTearDown(() => relogio = DateTime.now);
     final arquivo = File('test/arquivos/planilha.xlsx').readAsBytesSync();
     await abrir(t, arquivo: arquivo);
     await tocar(t, botao('Trazer extrato ou planilha'));
-    await tocar(t, botao('Minha planilha'));
+    await tocar(t, botao('Escolher arquivo'));
     expect(find.text('Qual parte você quer trazer?'), findsOneWidget);
     await tocar(t, find.text('Mês a Mês'));
-    expect(find.text('8 lançamentos novos'), findsOneWidget);
-    await tocar(t, botao('Importar'));
-    expect(await salvos(), hasLength(8));
+    // Um mês em cada coluna: são contas, e nenhuma foi paga ainda.
+    expect(find.text('Isto vai para Contas'), findsOneWidget);
+    await tocar(t, botao('Marcar o que já venceu'));
+    await tocar(t, botao('Internet: já paguei em dezembro'));
+    await tocar(t, botao('Trazer tudo'));
+    expect(
+      {for (final s in await salvos()) (s as Map)['descricao']},
+      {'Consultório', 'Aluguel'},
+    );
   });
 }

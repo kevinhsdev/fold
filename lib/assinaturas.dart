@@ -50,6 +50,13 @@ const _servicos =
     'streaming assinatura mensalidade';
 final _conhecidos = _servicos.split(' ').toSet();
 
+// Todo mês e sempre igual, mas ninguém "assina": é conta da casa ou dívida.
+final _daCasa =
+    'aluguel condominio imobiliaria luz energia agua gas iptu ipva '
+            'financiamento emprestimo consorcio faculdade escola creche'
+        .split(' ')
+        .toSet();
+
 String chaveDaAssinatura(String descricao) =>
     simplificar(descricao).replaceAll(RegExp('[^a-z]+'), ' ').trim();
 
@@ -88,6 +95,12 @@ List<Assinatura> acharAssinaturas(
       seguidas.add(t);
     }
     final conhecida = chave.split(' ').any(_conhecidos.contains);
+    // Pix todo mês para a mesma pessoa é aluguel, mesada: não é assinatura.
+    if (!conhecida &&
+        (chave.split(' ').any(_daCasa.contains) ||
+            nomeCurto(todas.first.descricao) != todas.first.descricao)) {
+      continue;
+    }
     if (seguidas.length < (conhecida ? 2 : 3)) continue;
     if (!conhecida) {
       // Preço de assinatura quase não muda; mercado do mês, sim.

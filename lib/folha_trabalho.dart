@@ -171,7 +171,7 @@ class FolhaRetirada extends StatefulWidget {
 }
 
 class _FolhaRetiradaState extends State<FolhaRetirada> with DigitaValor {
-  final _hoje = DateTime.now();
+  final _hoje = relogio();
   late bool _todoMes = widget.todoMes || widget.fixa != null;
   late int _dia = widget.fixa?.dia ?? 5;
   bool _escolhendoDia = false;
@@ -222,7 +222,12 @@ class _FolhaRetiradaState extends State<FolhaRetirada> with DigitaValor {
   }
 
   void _apagar() {
-    if (widget.editar case final t?) widget.carteira.apagarTodos([t]);
+    if (widget.editar case final t?) {
+      widget.carteira.comDesfazer(
+        '"${t.descricao}" apagada',
+        () => widget.carteira.apagarTodos([t]),
+      );
+    }
     if (widget.fixa case final f?) widget.carteira.apagarFixa(f);
     Navigator.pop(context);
   }
@@ -235,6 +240,11 @@ class _FolhaRetiradaState extends State<FolhaRetirada> with DigitaValor {
       autofocus: true,
       onKeyEvent: tecla,
       child: Folha(
+        rodape: BotaoPrincipal(
+          _todoMes ? 'Retirar todo mês' : 'Retirar',
+          rotulo: 'Salvar',
+          aoTocar: _salvar,
+        ),
         child: Column(
           children: [
             TopoDaFolha(
@@ -291,14 +301,6 @@ class _FolhaRetiradaState extends State<FolhaRetirada> with DigitaValor {
                       aoLimpar: () => voltar(tudo: true),
                     ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: BotaoPrincipal(
-                _todoMes ? 'Retirar todo mês' : 'Retirar',
-                rotulo: 'Salvar',
-                aoTocar: _salvar,
-              ),
-            ),
           ],
         ),
       ),
@@ -315,7 +317,7 @@ class FolhaSalario extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cores = Cores.de(context);
-    final hoje = DateTime.now();
+    final hoje = relogio();
     final s = salarioProprio(carteira.todas, hoje);
     final tem = carteira.panorama(hoje, Lado.trabalho).saldoHoje;
     final nome = carteira.nomeDoTrabalho;

@@ -8,9 +8,6 @@ import 'dart:math';
 import 'planejamento.dart';
 import 'transacao.dart';
 
-// O lançamento que faz o saldo do app bater com o do banco.
-const nomeDoAcerto = 'Saldo inicial';
-
 // A conta do "livre para gastar hoje", com todas as parcelas dela.
 // naConta + entradas - contas - faturas - metas = total
 class Livre {
@@ -34,7 +31,10 @@ class Livre {
   int get hoje => max(0, porDia - gastoHoje);
 }
 
-enum Veredito { cabe, aperta, naoCabe }
+enum Veredito { cabe, aperta, naoCabe, naoSei }
+
+// O que falta a pessoa contar para a previsão valer alguma coisa.
+enum Falta { saldo, gasto }
 
 class Simulacao {
   final List<({DateTime mes, int antes, int depois})> meses;
@@ -65,7 +65,15 @@ class Simulador {
 
   final Panorama panorama;
   final List<Meta> metas;
-  Simulador(this.panorama, this.metas);
+  // Quanto ela disse que gasta por mês, enquanto o app ainda não viu.
+  final int? informado;
+  final bool saldoDito; // ela já disse quanto tem, mesmo que seja zero
+  Simulador(
+    this.panorama,
+    this.metas, [
+    this.informado,
+    this.saldoDito = false,
+  ]);
 
   DateTime get _hoje => panorama.hoje;
   DateTime get _mes => mesDe(_hoje);
@@ -87,24 +95,45 @@ class Simulador {
       !_marcados.contains(raizDe(t.codigo));
 
   // Quanto costuma ir embora por mês, pela média dos três últimos meses
-  // completos. Null enquanto não há nenhum.
+  // completos. Mês sem gasto anotado é mês sem anotar, e não de gasto zero.
+  // Enquanto não há três, o que ela informou ocupa o lugar dos que faltam.
+  // Null: não há de onde tirar. Conta pelo dia da compra, e não pela fatura:
+  // é o ritmo dela, e a fatura de quem começou agora ainda está vazia.
   late final int? diaADia = () {
     final primeiro = panorama.lista
         .where((t) => t.descricao != nomeDoAcerto)
-        .map((t) => mesDe(t.data))
-        .fold(_mes, (a, b) => b.isBefore(a) ? b : a);
-    final meses = [
+        .map((t) => t.data)
+        .fold(_hoje, (a, b) => b.isBefore(a) ? b : a);
+    // Começou a anotar no fim do mês: aquele mês está pela metade.
+    final desde = primeiro.day <= 7
+        ? mesDe(primeiro)
+        : somarMeses(mesDe(primeiro), 1);
+    final gastos = panorama.lista.where(_doDiaADia).toList();
+    final vistos = [
       for (var n = 1; n <= 3; n++)
-        if (!somarMeses(_mes, -n).isBefore(primeiro)) somarMeses(_mes, -n),
+        if (!somarMeses(_mes, -n).isBefore(desde))
+          somar(doMes(gastos, somarMeses(_mes, -n)), entrada: false),
+    ].where((v) => v > 0).toList();
+    final meses = [
+      ...vistos,
+      if (informado case final i?)
+        for (var n = vistos.length; n < 3; n++) i,
     ];
     if (meses.isEmpty) return null;
-    final gastos = panorama.lista.where(_doDiaADia);
-    return meses.fold(
-          0,
-          (s, m) => s + somar(doMes(gastos, m), entrada: false),
-        ) ~/
-        meses.length;
+    return meses.reduce((a, b) => a + b) ~/ meses.length;
   }();
+
+  // Sem isto, nenhuma tela promete nada: nem "cabe", nem "livre hoje", nem
+  // "próximos meses". É a mesma pergunta para todas.
+  late final Falta? falta =
+      panorama.saldoHoje <= 0 &&
+          !saldoDito &&
+          !panorama.lista.any((t) => t.descricao == nomeDoAcerto)
+      ? Falta.saldo
+      : diaADia == null
+      ? Falta.gasto
+      : null;
+  bool get sabe => falta == null;
 
   // O dinheiro das metas está no saldo, mas não é para gastar.
   int _metasAte(int n) => metas.fold(
@@ -197,6 +226,12 @@ class Simulador {
 
   late final _sobras = [for (var n = 0; n < _alcance; n++) _sobra(n)];
 
+  // Com quanto ela termina cada um dos próximos doze meses. São os mesmos
+  // números que decidem se uma compra cabe.
+  late final proximos = [
+    for (var n = 0; n < 12; n++) (mes: somarMeses(_mes, n), sobra: _sobras[n]),
+  ];
+
   // O mês da primeira parcela: na conta sai já, no cartão sai na fatura.
   int _comeco(CartaoDeCredito? cartao, DateTime dia) {
     if (cartao == null) return 0;
@@ -242,17 +277,22 @@ class Simulador {
         for (final (n, valor) in depois.indexed)
           (mes: somarMeses(_mes, n), antes: _sobras[n], depois: valor),
       ],
-      veredito: falta > 0
+      // Se não cabe nem sem contar o dia a dia, isso já dá para dizer.
+      veredito: this.falta == Falta.saldo || falta == 0 && !sabe
+          ? Veredito.naoSei
+          : falta > 0
           ? Veredito.naoCabe
           : depois[pior] < _previsao[pior].entradas ~/ 10
           ? Veredito.aperta
           : Veredito.cabe,
       pior: pior,
       jaFaltava: jaFaltava,
-      vezesQueCabem: opcoes
-          .where((v) => centavos >= v && _cabe(centavos, v, comeco))
-          .firstOrNull,
-      quandoCabe: falta == 0
+      vezesQueCabem: !sabe
+          ? null
+          : opcoes
+                .where((v) => centavos >= v && _cabe(centavos, v, comeco))
+                .firstOrNull,
+      quandoCabe: falta == 0 || !sabe
           ? null
           : [
               for (var n = 1; n < maximoDeVezes; n++)
